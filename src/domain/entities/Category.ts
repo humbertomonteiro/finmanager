@@ -1,5 +1,6 @@
 export interface CategoryProps {
   id?: string;
+  userId?: string;
   name: string;
   code?: number;
   createdAt: Date;
@@ -24,6 +25,9 @@ export class Category {
 
   get id() {
     return this.props.id;
+  }
+  get userId() {
+    return this.props.userId;
   }
   get name() {
     return this.props.name;

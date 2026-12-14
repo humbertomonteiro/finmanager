@@ -3,6 +3,8 @@ import React from "react";
 import styles from "./sidebar.module.css";
 import { IoClose } from "react-icons/io5";
 import { useTransaction } from "../../../contexts/TransactionContext";
+import { useAuth } from "../../../contexts/AuthContext";
+import { FiLogOut } from "react-icons/fi";
 import { ActiveViewProps } from "../../../pages/Dashboard";
 
 interface SidebarItem {
@@ -28,6 +30,9 @@ const Sidebar: React.FC<SidebarProps> = ({
   activeView,
 }) => {
   const { transactions } = useTransaction();
+  const { user, logout } = useAuth();
+  const userLabel = user?.email ?? "Conta da loja";
+  const initials = (user?.email ?? "FM").slice(0, 2).toUpperCase();
   const pendingCredit = transactions.filter(
     (t) => t.type === "credit_sale" && !t.isPaid
   ).length;
@@ -110,11 +115,19 @@ const Sidebar: React.FC<SidebarProps> = ({
       {/* Footer */}
       <div className={styles.footer}>
         <div className={styles.userRow}>
-          <div className={styles.userAvatar}>AD</div>
+          <div className={styles.userAvatar}>{initials}</div>
           <div>
-            <div className={styles.userName}>Administrador</div>
-            <div className={styles.userRole}>Acesso total</div>
+            <div className={styles.userName}>{userLabel}</div>
+            <div className={styles.userRole}>Conta da loja</div>
           </div>
+          <button
+            className={styles.logoutBtn}
+            onClick={() => void logout()}
+            aria-label="Sair da conta"
+            title="Sair da conta"
+          >
+            <FiLogOut />
+          </button>
         </div>
       </div>
     </aside>

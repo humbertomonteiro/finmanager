@@ -33,7 +33,7 @@ export const useProductFilters = (
 
   // Filtrar e ordenar produtos
   const filteredProducts = useMemo(() => {
-    let filtered = products.filter((product) => {
+    const filtered = products.filter((product) => {
       // Filtro por termo de busca
       const matchesSearch =
         filters.searchTerm === "" ||
@@ -62,7 +62,7 @@ export const useProductFilters = (
 
     // Ordenação
     filtered.sort((a, b) => {
-      let aValue: any, bValue: any;
+      let aValue: string | number, bValue: string | number;
 
       switch (filters.sortBy) {
         case "name":
@@ -86,7 +86,11 @@ export const useProductFilters = (
           bValue = b.name ? b.name.toLowerCase() : "";
       }
 
-      return filters.sortOrder === "asc" ? aValue - bValue : bValue - aValue;
+      const cmp =
+        typeof aValue === "string" && typeof bValue === "string"
+          ? aValue.localeCompare(bValue)
+          : Number(aValue) - Number(bValue);
+      return filters.sortOrder === "asc" ? cmp : -cmp;
     });
 
     return filtered;

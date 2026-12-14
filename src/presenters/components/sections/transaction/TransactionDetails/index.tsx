@@ -1,16 +1,17 @@
 // src/presenters/components/sections/transaction/TransactionDetails/index.tsx
 import React, { useState } from "react";
+import { errorMessage } from "../../../../../utils/errorMessage";
 import { Transaction } from "../../../../../domain/entities/Transaction";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { useTransaction } from "../../../../contexts/TransactionContext";
-import { ActiveViewProps } from "../../../../pages/Dashboard";
+import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./transactionDetails.module.css";
 import { IoClose } from "react-icons/io5";
 import { MdEdit, MdDelete } from "react-icons/md";
 
 interface TransactionDetailsProps {
   transaction: Transaction;
-  handleActiveView: (view: ActiveViewProps, data?: any) => void;
+  handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
   onClose: () => void;
 }
 
@@ -58,8 +59,8 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
     try {
       await deleteTransaction(transaction);
       onClose();
-    } catch (e: any) {
-      alert(`Erro: ${e.message}`);
+    } catch (e) {
+      alert(`Erro: ${errorMessage(e)}`);
     } finally {
       setLoading(false);
     }
@@ -73,8 +74,8 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
       transaction.markAsPaid();
       await updateTransaction(transaction);
       onClose();
-    } catch (e: any) {
-      alert(`Erro: ${e.message}`);
+    } catch (e) {
+      alert(`Erro: ${errorMessage(e)}`);
     } finally {
       setLoading(false);
     }

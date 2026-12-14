@@ -5,7 +5,7 @@ import styles from "./customerSearchInput.module.css";
 interface CustomerSearchInputProps {
   customers: Customer[];
   selectedCustomer: Customer | null;
-  onCustomerSelect: (customer: Customer) => void;
+  onCustomerSelect: (customer: Customer | null) => void;
   onCreateNew?: (name: string) => void;
   placeholder?: string;
 }
@@ -149,7 +149,7 @@ export const CustomerSearchInput: React.FC<CustomerSearchInputProps> = ({
             title="Remover cliente selecionado"
             onMouseDown={(e) => {
               e.preventDefault();
-              onCustomerSelect(null as any);
+              onCustomerSelect(null);
               setTerm("");
               setOpen(true);
               inputRef.current?.focus();

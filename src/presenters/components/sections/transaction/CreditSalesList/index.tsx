@@ -1,5 +1,6 @@
 // src/presenters/components/sections/transaction/CreditSalesList/index.tsx
 import { useState, useMemo, useEffect } from "react";
+import { errorMessage } from "../../../../../utils/errorMessage";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { Transaction } from "../../../../../domain/entities/Transaction";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
@@ -101,7 +102,8 @@ export const CreditSalesList: React.FC = () => {
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
@@ -127,8 +129,8 @@ export const CreditSalesList: React.FC = () => {
     try {
       t.markAsPaid();
       await updateTransaction(t);
-    } catch (err: any) {
-      alert(`Erro: ${err.message}`);
+    } catch (err) {
+      alert(`Erro: ${errorMessage(err)}`);
     } finally {
       setLoading(null);
     }
@@ -163,8 +165,8 @@ export const CreditSalesList: React.FC = () => {
         await updateTransaction(t);
       }
       exitSelectionMode();
-    } catch (err: any) {
-      alert(`Erro: ${err.message}`);
+    } catch (err) {
+      alert(`Erro: ${errorMessage(err)}`);
     } finally {
       setBulkLoading(false);
     }

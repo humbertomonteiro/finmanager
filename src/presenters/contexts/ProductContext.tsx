@@ -1,23 +1,37 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { ProductService } from "../../domain/services/ProductService";
 import { ProductRepository } from "../../infrastructure/repositories/FirebaseProductRepository";
 import { TransactionRepository } from "../../infrastructure/repositories/FirebaseTransactionRepository";
+import { CustomerRepository } from "../../infrastructure/repositories/FirebaseCustomerRepository";
+import { CategoryRepository } from "../../infrastructure/repositories/FirebaseCategoryRepository";
 import { Product } from "../../domain/entities/Product";
-import { AdjustStockUsecase, StockAdjustment } from "../../domain/usecases/AdjustStockUsecase";
-import { ResetSystemUsecase, ResetType } from "../../domain/usecases/ResetSystemUsecase";
-
-const productRepository = new ProductRepository();
-const transactionRepository = new TransactionRepository();
-const productService = new ProductService(productRepository);
-const adjustStockUsecase = new AdjustStockUsecase(productRepository, transactionRepository);
-const resetSystemUsecase = new ResetSystemUsecase(productRepository, transactionRepository);
+import {
+  AdjustStockUsecase,
+  StockAdjustment,
+} from "../../domain/usecases/AdjustStockUsecase";
+import {
+  ResetSystemUsecase,
+  ResetType,
+} from "../../domain/usecases/ResetSystemUsecase";
+import { useAuth } from "./AuthContext";
 
 type ProductContextType = {
   products: Product[];
   fetchProducts: () => Promise<void>;
   createProduct: (product: Product) => Promise<string>;
   updateProduct: (product: Product) => Promise<void>;
-  updateProductPricesOnly: (id: string, costPrice: number, salePrice: number) => Promise<void>;
+  updateProductPricesOnly: (
+    id: string,
+    costPrice: number,
+    salePrice: number
+  ) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
   adjustStock: (adjustment: StockAdjustment) => Promise<void>;
   adjustStockBatch: (adjustments: StockAdjustment[]) => Promise<void>;
@@ -31,84 +45,101 @@ export const ProductContext = createContext<ProductContextType | undefined>(
 export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const { user } = useAuth();
+  const uid = user?.uid ?? null;
   const [products, setProducts] = useState<Product[]>([]);
 
-  const fetchProducts = async () => {
-    try {
-      const result = await productService.getAll();
-      setProducts(result);
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+  const deps = useMemo(() => {
+    const getUid = () => uid;
+    const productRepository = new ProductRepository(getUid);
+    const transactionRepository = new TransactionRepository(getUid);
+    const customerRepository = new CustomerRepository(getUid);
+    const categoryRepository = new CategoryRepository(getUid);
+    return {
+      productService: new ProductService(productRepository),
+      adjustStockUsecase: new AdjustStockUsecase(
+        productRepository,
+        transactionRepository
+      ),
+      resetSystemUsecase: new ResetSystemUsecase(
+        productRepository,
+        transactionRepository,
+        customerRepository,
+        categoryRepository
+      ),
+    };
+  }, [uid]);
 
-  const createProduct = async (product: Product) => {
-    try {
-      const productId = await productService.save(product);
-      fetchProducts();
+  const fetchProducts = useCallback(async () => {
+    if (!uid) {
+      setProducts([]);
+      return;
+    }
+    const result = await deps.productService.getAll();
+    setProducts(result);
+  }, [deps, uid]);
+
+  const createProduct = useCallback(
+    async (product: Product) => {
+      const productId = await deps.productService.save(product);
+      await fetchProducts();
       return productId;
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+    },
+    [deps, fetchProducts]
+  );
 
-  const updateProduct = async (product: Product) => {
-    try {
-      const productId = await productService.update(product);
-      fetchProducts();
-      return productId;
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+  const updateProduct = useCallback(
+    async (product: Product) => {
+      await deps.productService.update(product);
+      await fetchProducts();
+    },
+    [deps, fetchProducts]
+  );
 
-  const updateProductPricesOnly = async (id: string, costPrice: number, salePrice: number) => {
-    try {
-      await productService.updatePricesOnly(id, costPrice, salePrice);
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+  const updateProductPricesOnly = useCallback(
+    async (id: string, costPrice: number, salePrice: number) => {
+      await deps.productService.updatePricesOnly(id, costPrice, salePrice);
+    },
+    [deps]
+  );
 
-  const deleteProduct = async (id: string) => {
-    try {
-      await productService.delete(id);
-      fetchProducts();
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+  const deleteProduct = useCallback(
+    async (id: string) => {
+      await deps.productService.delete(id);
+      await fetchProducts();
+    },
+    [deps, fetchProducts]
+  );
 
-  const adjustStock = async (adjustment: StockAdjustment) => {
-    try {
-      await adjustStockUsecase.execute(adjustment);
-      fetchProducts();
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+  const adjustStock = useCallback(
+    async (adjustment: StockAdjustment) => {
+      await deps.adjustStockUsecase.execute(adjustment);
+      await fetchProducts();
+    },
+    [deps, fetchProducts]
+  );
 
-  const adjustStockBatch = async (adjustments: StockAdjustment[]) => {
-    try {
-      await adjustStockUsecase.executeBatch(adjustments);
-      fetchProducts();
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+  const adjustStockBatch = useCallback(
+    async (adjustments: StockAdjustment[]) => {
+      await deps.adjustStockUsecase.executeBatch(adjustments);
+      await fetchProducts();
+    },
+    [deps, fetchProducts]
+  );
 
-  const resetSystem = async (resetType: ResetType) => {
-    try {
-      await resetSystemUsecase.execute(resetType);
-      fetchProducts();
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+  const resetSystem = useCallback(
+    async (resetType: ResetType) => {
+      await deps.resetSystemUsecase.execute(resetType);
+      await fetchProducts();
+    },
+    [deps, fetchProducts]
+  );
 
   useEffect(() => {
-    fetchProducts();
-  }, []);
+    fetchProducts().catch((error) =>
+      console.error("Erro ao carregar produtos:", error)
+    );
+  }, [fetchProducts]);
 
   return (
     <ProductContext.Provider

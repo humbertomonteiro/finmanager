@@ -1,5 +1,6 @@
 export interface ProductProps {
   id?: string;
+  userId?: string;
   name: string;
   code: number;
   costPrice: number;
@@ -89,6 +90,9 @@ export class Product {
 
   get id() {
     return this.props.id;
+  }
+  get userId() {
+    return this.props.userId;
   }
   get name() {
     return this.props.name;

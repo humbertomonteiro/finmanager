@@ -1,5 +1,6 @@
 // src/presenters/components/sections/transaction/CreateTransactionForm/index.tsx
 import React, { useState, useEffect } from "react";
+import { errorMessage } from "../../../../../utils/errorMessage";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { useProduct } from "../../../../contexts/ProductContext";
 import {
@@ -8,9 +9,10 @@ import {
   TransactionType,
 } from "../../../../../domain/entities/Transaction";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { Product } from "../../../../../domain/entities/Product";
 import { ProductSearchInput } from "../../product/ProductSearchInput";
 import { TransactionItemsList } from "../TransactionItemsList";
-import { ActiveViewProps } from "../../../../pages/Dashboard";
+import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./createTransactionForm.module.css";
 
 import { CustomerSearchInput } from "../../customer/CustomerSearchInput";
@@ -29,7 +31,7 @@ import {
 
 interface Props {
   transaction?: Transaction;
-  handleActiveView: (view: ActiveViewProps, data?: any) => void;
+  handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
   onClose?: () => void;
 }
 
@@ -179,7 +181,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
     setPriceUpdates({});
   };
 
-  const handleProductSelect = (product: any) => {
+  const handleProductSelect = (product: Product) => {
     const unitPrice = isSaleType ? product.salePrice : product.costPrice;
     const existing = items.findIndex((i) => i.productId === product.id);
     if (existing >= 0) {
@@ -316,16 +318,18 @@ export const CreateTransactionForm: React.FC<Props> = ({
       }
 
       await fetchProducts();
-      onClose ? onClose() : handleActiveView("dashboard");
-    } catch (err: any) {
-      setError(err.message);
+      if (onClose) onClose();
+      else handleActiveView("dashboard");
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }
   };
 
   const handleClose = () => {
-    onClose ? onClose() : handleActiveView("dashboard");
+    if (onClose) onClose();
+    else handleActiveView("dashboard");
   };
 
   return (
@@ -448,7 +452,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
                 <ProductSearchInput
                   products={products}
                   onProductSelect={handleProductSelect}
-                  type={isSaleType ? "sale" : (type as any)}
+                  type={type === "purchase" ? "purchase" : "sale"}
                   placeholder="Nome ou código do produto..."
                 />
               </div>
@@ -467,7 +471,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
               <TransactionItemsList
                 items={items}
                 products={products}
-                transactionType={isSaleType ? "sale" : (type as any)}
+                transactionType={type === "purchase" ? "purchase" : "sale"}
                 onUpdateQuantity={(idx, qty) =>
                   setItems((prev) =>
                     prev.map((it, i) =>
