@@ -2,13 +2,13 @@
 import { useState, useMemo } from "react";
 import { useTransaction } from "../../../contexts/TransactionContext";
 import { useTransactionFilters } from "../../../hooks/useTransactionFilters";
-import { ActiveViewProps } from "../../../pages/Dashboard";
+import { ActiveViewProps, type EditingData } from "../../../pages/Dashboard";
 import TransactionCard from "../../sections/transaction/TransactionCard";
 import Metrics from "../../sections/transaction/Metrics";
 import styles from "./transactionContent.module.css";
 
 interface TransactionContentProps {
-  handleActiveView: (view: ActiveViewProps, data?: any) => void;
+  handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
   showAll?: boolean;
 }
 

@@ -1,69 +1,86 @@
-# React + TypeScript + Vite
+# FinManager
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Gestão financeira da lojinha e dos serviços gráficos da escola de reforço:
+produtos com estoque, vendas à vista e fiado, compras, serviços, aportes,
+clientes de fiado e dashboard com saldo, faturamento e lucro.
 
-Currently, two official plugins are available:
+O acesso é por **login (e-mail/senha)** e cada conta enxerga apenas os
+próprios dados: todo documento no Firestore carrega `userId` e as regras
+(`firestore.rules`) permitem leitura/escrita somente ao dono.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Stack
 
-## Expanding the ESLint configuration
+- React 19 + TypeScript (strict) + Vite
+- Firebase Authentication (e-mail/senha) e Cloud Firestore
+- CSS Modules com design tokens (`src/index.css`)
+- Testes: Vitest (unitários) e testes de regras com o emulador do Firebase
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Como rodar
 
-```js
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+Pré-requisitos: Node 22+ e um projeto Firebase com Authentication
+(e-mail/senha) e Firestore ativados.
 
-      // Remove tseslint.configs.recommended and replace with this
-      ...tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      ...tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      ...tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+npm ci
+cp .env.example .env.local   # preencha com a config do seu projeto
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+### Desenvolvimento com emuladores (sem tocar nos dados reais)
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+```bash
+npm run emulators            # Auth (9099) + Firestore (8080), projeto demo
+npm run seed:emulator        # cria usuário e dados fictícios no emulador
+VITE_FIREBASE_USE_EMULATOR=1 npm run dev
+```
 
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+Usuário fictício do seed: `loja@exemplo.com` / `senha123`.
+
+## Scripts
+
+| Comando | O que faz |
+|---|---|
+| `npm run dev` | Servidor de desenvolvimento |
+| `npm run build` | Typecheck + build de produção |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | Apenas o TypeScript |
+| `npm test` | Testes unitários (Vitest) |
+| `npm run test:rules` | Testes das regras do Firestore no emulador |
+| `npm run emulators` | Sobe Auth + Firestore emulados |
+| `npm run seed:emulator` | Popula o emulador com dados fictícios |
+
+## Variáveis de ambiente
+
+Veja `.env.example`. As variáveis `VITE_FIREBASE_*` identificam o projeto
+Firebase (a apiKey web é um identificador público; a proteção real vem do
+login + regras). O arquivo `.env` **não** é versionado.
+
+## Segurança e dados
+
+- **Login obrigatório**: o app só abre com sessão ativa; sair fica no rodapé do menu.
+- **Dono nos dados**: `userId` em `transactions`, `products`, `customers` e `categories`; repositórios filtram por dono e recusam escrita sem dono ou de outra conta.
+- **Regras versionadas**: `firestore.rules` (dono-only + validação de tipos) e `firestore.indexes.json`, com testes em `tests/rules/`.
+- **Backup**: em Configurações, baixe/importe o backup completo em JSON. A Zona de Perigo baixa um backup e pede a senha antes de apagar qualquer coisa.
+- **Migração de dono** (dados antigos sem `userId`): `scripts/migrate-owner.mjs` (dry-run → backup fora do repo → `--apply` → `--check`) e `scripts/check-owner-fields.mjs`. Publique as regras novas **somente depois** da migração, senão os dados antigos ficam inacessíveis.
+- **Cadastro de contas**: crie a conta da loja uma vez e depois desative novos cadastros no console (Authentication → Settings → "Enable create (sign-up)").
+
+## Deploy
+
+O front é uma SPA estática (build em `dist/`), publicável em qualquer
+hospedagem estática (Vercel, Firebase Hosting etc.) com as variáveis
+`VITE_FIREBASE_*` configuradas. Regras e índices:
+
+```bash
+firebase deploy --only firestore:rules,firestore:indexes
+```
+
+## Estrutura
+
+```
+src/
+  domain/          entidades, interfaces, serviços e casos de uso
+  infrastructure/  Firebase (config, repositórios, backup) e rotas
+  presenters/      contextos, páginas, componentes e hooks
+tests/rules/       testes das regras do Firestore
+scripts/           migração de dono, conferência, seed do emulador
 ```

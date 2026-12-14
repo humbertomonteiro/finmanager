@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { errorMessage } from "../../../../../utils/errorMessage";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { Customer } from "../../../../../domain/entities/Customer";
 import { IoClose } from "react-icons/io5";
@@ -64,8 +65,8 @@ export const CreateCustomerForm: React.FC<Props> = ({
           onClose();
         }
       }
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }

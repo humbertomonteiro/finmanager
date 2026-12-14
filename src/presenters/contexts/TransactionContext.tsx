@@ -1,24 +1,18 @@
-// src/contexts/TransactionContext.tsx
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { TransactionRepository } from "../../infrastructure/repositories/FirebaseTransactionRepository";
 import { ProductRepository } from "../../infrastructure/repositories/FirebaseProductRepository";
 import { TransactionService } from "../../domain/services/TransactionService";
-
 import { CreateTransactionUsecase } from "../../domain/usecases/CreateTransactionUsecase";
 import { DeleteTransactionUsecase } from "../../domain/usecases/DeleteTransactionUsecase";
 import { Transaction } from "../../domain/entities/Transaction";
-
-const transactionRepository = new TransactionRepository();
-const productRepository = new ProductRepository();
-const transactionService = new TransactionService(transactionRepository);
-const createTransactionUsecase = new CreateTransactionUsecase(
-  transactionRepository,
-  productRepository
-);
-const deleteTransactionUsecase = new DeleteTransactionUsecase(
-  transactionRepository,
-  productRepository
-);
+import { useAuth } from "./AuthContext";
 
 type TransactionContextType = {
   transactions: Transaction[];
@@ -36,58 +30,78 @@ export const TransactionContext = createContext<
 export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const { user } = useAuth();
+  const uid = user?.uid ?? null;
   const [transactions, setTransactions] = useState<Transaction[]>([]);
 
-  const fetchTransactions = async () => {
-    try {
-      const result = await transactionService.getAll();
-      setTransactions(result);
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+  const deps = useMemo(() => {
+    const getUid = () => uid;
+    const transactionRepository = new TransactionRepository(getUid);
+    const productRepository = new ProductRepository(getUid);
+    return {
+      transactionRepository,
+      transactionService: new TransactionService(transactionRepository),
+      createTransactionUsecase: new CreateTransactionUsecase(
+        transactionRepository,
+        productRepository
+      ),
+      deleteTransactionUsecase: new DeleteTransactionUsecase(
+        transactionRepository,
+        productRepository
+      ),
+    };
+  }, [uid]);
 
-  const createTransaction = async (transaction: Transaction) => {
-    try {
-      const transactionId = await createTransactionUsecase.execute(transaction);
+  const fetchTransactions = useCallback(async () => {
+    if (!uid) {
+      setTransactions([]);
+      return;
+    }
+    const result = await deps.transactionService.getAll();
+    setTransactions(result);
+  }, [deps, uid]);
+
+  const createTransaction = useCallback(
+    async (transaction: Transaction) => {
+      const transactionId =
+        await deps.createTransactionUsecase.execute(transaction);
       await fetchTransactions();
       return transactionId;
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+    },
+    [deps, fetchTransactions]
+  );
 
-  const deleteTransaction = async (transaction: Transaction) => {
-    try {
-      const transactionId = await deleteTransactionUsecase.execute(transaction);
+  const deleteTransaction = useCallback(
+    async (transaction: Transaction) => {
+      const transactionId =
+        await deps.deleteTransactionUsecase.execute(transaction);
       await fetchTransactions();
       return transactionId;
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+    },
+    [deps, fetchTransactions]
+  );
 
-  const updateTransaction = async (transaction: Transaction) => {
-    try {
-      await transactionService.update(transaction);
+  const updateTransaction = useCallback(
+    async (transaction: Transaction) => {
+      await deps.transactionService.update(transaction);
       await fetchTransactions();
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+    },
+    [deps, fetchTransactions]
+  );
 
-  const markAsPaid = async (transactionId: string) => {
-    try {
-      await transactionRepository.markAsPaid(transactionId);
+  const markAsPaid = useCallback(
+    async (transactionId: string) => {
+      await deps.transactionRepository.markAsPaid(transactionId);
       await fetchTransactions();
-    } catch (error) {
-      throw new Error(`${error}`);
-    }
-  };
+    },
+    [deps, fetchTransactions]
+  );
 
   useEffect(() => {
-    fetchTransactions();
-  }, []);
+    fetchTransactions().catch((error) =>
+      console.error("Erro ao carregar transações:", error)
+    );
+  }, [fetchTransactions]);
 
   return (
     <TransactionContext.Provider

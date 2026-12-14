@@ -33,7 +33,7 @@ export class AdjustStockUsecase {
 
       // Criar uma transação de ajuste (tipo especial que não afeta o caixa)
       const adjustmentTransaction = new Transaction({
-        type: "adjustment" as any, // Vamos adicionar esse tipo
+        type: "adjustment",
         description: `Ajuste de estoque: ${product.name}. ${
           adjustment.reason ? `Motivo: ${adjustment.reason}` : ""
         }. Estoque anterior: ${oldStock}, Novo estoque: ${adjustment.newStock}`,

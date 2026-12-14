@@ -1,5 +1,6 @@
 export interface CustomerProps {
   id?: string;
+  userId?: string;
   name: string;
   phone?: string;
   notes?: string;
@@ -26,6 +27,7 @@ export class Customer {
   }
 
   get id() { return this.props.id; }
+  get userId() { return this.props.userId; }
   get name() { return this.props.name; }
   get phone() { return this.props.phone; }
   get notes() { return this.props.notes; }

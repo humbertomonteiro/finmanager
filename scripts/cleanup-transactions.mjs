@@ -1,98 +1,129 @@
 /**
- * Script para reverter fiados pagos em uma data para "não pago".
+ * Reverte fiados pagos numa data para "não pago" — FinManager
  *
- * Como rodar:
- *   node --env-file=.env scripts/cleanup-transactions.mjs
+ * Versão endurecida (Etapa 1A): usa o Firebase Admin SDK com credencial
+ * de conta de serviço (fora do repo), escopo obrigatório por dono (--uid)
+ * e dry-run por padrão. A versão antiga usava o SDK cliente sem login —
+ * ela foi substituída porque, com as regras novas, não funcionaria (e
+ * porque escrever em produção sem autenticação é exatamente o risco que
+ * a Etapa 1A fecha).
  *
- * Por padrão reverte fiados pagos no dia 12/04/2026.
- * Para outra data passe como argumento:
- *   node --env-file=.env scripts/cleanup-transactions.mjs 2026-04-15
+ * Uso:
+ *   node scripts/cleanup-transactions.mjs --uid <UID> [AAAA-MM-DD]          (dry-run)
+ *   node scripts/cleanup-transactions.mjs --uid <UID> [AAAA-MM-DD] --apply  (aplica, com confirmação)
+ *
+ * Credencial: GOOGLE_APPLICATION_CREDENTIALS (chave fora do repo).
+ * Data padrão: 2026-04-12.
  */
 
-import { initializeApp } from "firebase/app";
-import { getFirestore, collection, getDocs, updateDoc, deleteField, doc } from "firebase/firestore";
+import { existsSync, readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { initializeApp, cert, getApps } from "firebase-admin/app";
+import { getFirestore, FieldValue } from "firebase-admin/firestore";
 
-// ── Configuração ──────────────────────────────────────────────────────────
-const firebaseConfig = {
-  apiKey:            process.env.VITE_FIREBASE_API_KEY,
-  authDomain:        process.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId:         process.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket:     process.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId:             process.env.VITE_FIREBASE_APP_ID,
-};
-
-// ── Data alvo ─────────────────────────────────────────────────────────────
-const targetDate = process.argv[2] ?? "2026-04-12";
-
-if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
-  console.error(`❌  Formato de data inválido: "${targetDate}". Use YYYY-MM-DD`);
-  process.exit(1);
-}
-
-console.log(`\n🔍  Buscando fiados pagos no dia ${targetDate}...\n`);
-
-// ── Conexão ───────────────────────────────────────────────────────────────
-const app = initializeApp(firebaseConfig);
-const db  = getFirestore(app);
-
-// ── Busca ─────────────────────────────────────────────────────────────────
-const snapshot = await getDocs(collection(db, "transactions"));
-
-const toRevert = snapshot.docs.filter((docSnap) => {
-  const data = docSnap.data();
-  const isFiado = data.type === "credit_sale" || data.type === "credit_service";
-  const paidAtStr = typeof data.paidAt === "string" ? data.paidAt : "";
-  return isFiado && paidAtStr.startsWith(targetDate);
-});
-
-if (toRevert.length === 0) {
-  console.log(`✅  Nenhum fiado com pagamento em ${targetDate} encontrado.`);
-  process.exit(0);
-}
-
-console.log(`⚠️   ${toRevert.length} fiado(s) serão revertidos para NÃO PAGO:\n`);
-toRevert.forEach((docSnap, i) => {
-  const d = docSnap.data();
-  const valor  = typeof d.value === "number" ? `R$ ${d.value.toFixed(2)}` : "?";
-  const client = d.customerName || d.description || "—";
-  const criado = d.date   ? new Date(d.date).toLocaleDateString("pt-BR")   : "?";
-  const pagto  = d.paidAt ? new Date(d.paidAt).toLocaleString("pt-BR")     : "?";
-  console.log(`  ${i + 1}. ${client.padEnd(20)} ${valor.padStart(12)}  criado: ${criado}  pago em: ${pagto}`);
-});
-
-console.log("\nDigite 'sim' para confirmar ou qualquer outra coisa para cancelar:");
-
-const { createInterface } = await import("readline");
-const rl = createInterface({ input: process.stdin, output: process.stdout });
-
-rl.question("> ", async (answer) => {
-  rl.close();
-  if (answer.trim().toLowerCase() !== "sim") {
-    console.log("\n❌  Operação cancelada.");
-    process.exit(0);
-  }
-
-  console.log("\n↩️   Revertendo...");
-  let ok = 0;
-  let fail = 0;
-
-  for (const docSnap of toRevert) {
-    try {
-      await updateDoc(doc(db, "transactions", docSnap.id), {
-        isPaid:    false,
-        paidAt:    deleteField(),
-        updatedAt: new Date().toISOString(),
-      });
-      ok++;
-      const name = docSnap.data().customerName || docSnap.id;
-      process.stdout.write(`  ✓ ${name}\n`);
-    } catch (err) {
-      fail++;
-      process.stdout.write(`  ✗ ${docSnap.id} — ${err.message}\n`);
+function parseArgs(argv) {
+  const args = { uid: null, date: "2026-04-12", apply: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--apply") args.apply = true;
+    else if (a === "--uid") args.uid = argv[++i];
+    else if (/^\d{4}-\d{2}-\d{2}$/.test(a)) args.date = a;
+    else {
+      console.error(`Argumento desconhecido: ${a}`);
+      process.exit(1);
     }
   }
+  args.uid = args.uid || process.env.OWNER_UID || null;
+  return args;
+}
 
-  console.log(`\n✅  Concluído: ${ok} revertido(s)${fail > 0 ? `, ${fail} com erro` : ""}.\n`);
-  process.exit(fail > 0 ? 1 : 0);
+function initAdmin() {
+  if (getApps().length) return getFirestore();
+  const credPath =
+    process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+    process.env.FIREBASE_SERVICE_ACCOUNT_PATH;
+  if (!credPath || !existsSync(credPath)) {
+    console.error(
+      "Defina GOOGLE_APPLICATION_CREDENTIALS com o caminho da chave de conta de serviço (fora do repo)."
+    );
+    process.exit(1);
+  }
+  const serviceAccount = JSON.parse(readFileSync(credPath, "utf8"));
+  initializeApp({ credential: cert(serviceAccount) });
+  console.log(`Projeto: ${serviceAccount.project_id}`);
+  return getFirestore();
+}
+
+async function confirm(question) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await new Promise((res) => rl.question(question, res));
+  rl.close();
+  return answer.trim().toLowerCase() === "sim";
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (!args.uid) {
+    console.error("Informe --uid <UID_DA_CONTA> (escopo obrigatório por dono).");
+    process.exit(1);
+  }
+
+  const db = initAdmin();
+  console.log(`\n🔍 Buscando fiados da conta pagos em ${args.date}...\n`);
+
+  const snap = await db
+    .collection("transactions")
+    .where("userId", "==", args.uid)
+    .get();
+
+  const toRevert = snap.docs.filter((docSnap) => {
+    const data = docSnap.data();
+    const isFiado = data.type === "credit_sale" || data.type === "credit_service";
+    const paidAtStr = typeof data.paidAt === "string" ? data.paidAt : "";
+    return isFiado && data.isPaid && paidAtStr.startsWith(args.date);
+  });
+
+  if (toRevert.length === 0) {
+    console.log(`✅ Nenhum fiado pago em ${args.date} encontrado para esta conta.`);
+    return;
+  }
+
+  console.log(`⚠️  ${toRevert.length} fiado(s) seriam revertidos para NÃO PAGO:\n`);
+  toRevert.forEach((docSnap, i) => {
+    const d = docSnap.data();
+    const valor = typeof d.value === "number" ? `R$ ${d.value.toFixed(2)}` : "?";
+    const client = d.customerName || d.description || "—";
+    console.log(`  ${i + 1}. ${String(client).padEnd(20)} ${valor.padStart(12)}  pago em: ${d.paidAt}`);
+  });
+
+  if (!args.apply) {
+    console.log("\nDry-run: nada foi alterado. Para aplicar, repita com --apply.");
+    return;
+  }
+
+  const ok = await confirm("\nDigite 'sim' para confirmar a reversão: ");
+  if (!ok) {
+    console.log("\n❌ Operação cancelada.");
+    return;
+  }
+
+  let done = 0;
+  for (let i = 0; i < toRevert.length; i += 400) {
+    const batch = db.batch();
+    for (const docSnap of toRevert.slice(i, i + 400)) {
+      batch.update(docSnap.ref, {
+        isPaid: false,
+        paidAt: FieldValue.delete(),
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    await batch.commit();
+    done += Math.min(400, toRevert.length - i);
+  }
+  console.log(`\n✅ ${done} fiado(s) revertidos para NÃO PAGO.`);
+}
+
+main().catch((error) => {
+  console.error("Erro:", error.message);
+  process.exit(1);
 });

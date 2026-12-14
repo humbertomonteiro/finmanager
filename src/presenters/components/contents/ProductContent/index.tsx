@@ -1,12 +1,12 @@
 // src/presenters/components/contents/ProductContent/index.tsx
 import { useState, useMemo } from "react";
 import { useProduct } from "../../../contexts/ProductContext";
-import { ActiveViewProps } from "../../../pages/Dashboard";
+import { ActiveViewProps, type EditingData } from "../../../pages/Dashboard";
 import ProductCard from "../../sections/product/ProductCard";
 import styles from "./productContent.module.css";
 
 interface ProductContentProps {
-  handleActiveView: (view: ActiveViewProps, data?: any) => void;
+  handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
 }
 
 export default function ProductContent({

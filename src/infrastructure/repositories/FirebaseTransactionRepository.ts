@@ -3,10 +3,11 @@ import {
   getDoc,
   collection,
   getDocs,
+  query,
+  where,
   setDoc,
   updateDoc,
   deleteDoc,
-  Timestamp,
 } from "firebase/firestore";
 import { db } from "../../infrastructure/config/firebaseConfig";
 import type { ITransactionRepository } from "../../domain/interfaces/TransactionRepositoryInterface";
@@ -14,146 +15,149 @@ import {
   Transaction,
   type TransactionProps,
 } from "../../domain/entities/Transaction";
+import { assertOwned, cleanObject, parseDateValue, requireUid, type UidProvider } from "./owner";
 
 export class TransactionRepository implements ITransactionRepository {
-  private readonly collectionName: string;
-  constructor() {
-    this.collectionName = "transactions";
-  }
+  private readonly collectionName = "transactions";
 
-  cleanObject<T extends Record<string, any>>(obj: T): Partial<T> {
-    return Object.fromEntries(
-      Object.entries(obj).filter(([_, v]) => v !== undefined && v !== null)
-    ) as Partial<T>;
-  }
+  constructor(private readonly getUid: UidProvider) {}
 
   async save(transaction: Transaction) {
+    const uid = requireUid(this.getUid);
+    if (transaction.userId && transaction.userId !== uid) {
+      throw new Error("Não é possível salvar uma transação de outra conta.");
+    }
     try {
-      const transactionDTO = transaction.toDTO();
-
+      const dto = transaction.toDTO();
       const docRef = transaction.id
         ? doc(db, this.collectionName, transaction.id)
         : doc(collection(db, this.collectionName));
-
-      const cleanedTransaction = this.cleanObject({
-        ...transactionDTO,
-        date: transactionDTO.date
-          ? transactionDTO.date.toISOString()
+      const cleaned = cleanObject({
+        ...dto,
+        userId: uid,
+        date: dto.date ? dto.date.toISOString() : new Date().toISOString(),
+        updatedAt: dto.updatedAt
+          ? dto.updatedAt.toISOString()
           : new Date().toISOString(),
-        updatedAt: transactionDTO.updatedAt
-          ? transactionDTO.updatedAt.toISOString()
-          : new Date().toISOString(),
-        paidAt: transactionDTO.paidAt
-          ? transactionDTO.paidAt.toISOString()
-          : undefined,
+        paidAt: dto.paidAt ? dto.paidAt.toISOString() : undefined,
       });
-
-      await setDoc(docRef, cleanedTransaction, { merge: true });
+      await setDoc(docRef, cleaned, { merge: true });
       return docRef.id;
     } catch (error) {
-      console.error("Erro ao criar transaction:", error);
-      throw new Error("Error creating transaction");
+      console.error("Erro ao criar transação:", error);
+      throw new Error("Erro ao salvar a transação. Tente novamente.");
     }
   }
 
   async getById(id: string) {
+    const uid = requireUid(this.getUid);
     try {
-      const docRef = doc(db, this.collectionName, id);
-      const docSnap = await getDoc(docRef);
-
+      const docSnap = await getDoc(doc(db, this.collectionName, id));
       if (!docSnap.exists()) return null;
-
       const data = docSnap.data();
+      if (data.userId !== uid) return null;
       return this.mapTransactionData(data, docSnap.id);
     } catch (error) {
-      console.log(`Erro ao buscar documento: ${id}, erro: ${error}`);
-      throw new Error("Error fetching transaction");
+      console.error(`Erro ao buscar transação ${id}:`, error);
+      throw new Error("Erro ao buscar a transação.");
     }
   }
 
   async getAll() {
+    const uid = requireUid(this.getUid);
     try {
-      const querySnapshot = await getDocs(collection(db, this.collectionName));
-
-      return querySnapshot.docs.map((doc) => {
-        const data = doc.data();
-        return this.mapTransactionData(data, doc.id);
-      });
+      const q = query(
+        collection(db, this.collectionName),
+        where("userId", "==", uid)
+      );
+      const querySnapshot = await getDocs(q);
+      return querySnapshot.docs.map((d) =>
+        this.mapTransactionData(d.data(), d.id)
+      );
     } catch (error) {
-      console.log(`Erro so buscar transactions, erro: ${error}`);
-      throw new Error(`${error}`);
+      console.error("Erro ao buscar transações:", error);
+      throw new Error("Erro ao carregar as transações.");
     }
   }
 
   async update(transaction: Transaction): Promise<void> {
+    const uid = requireUid(this.getUid);
     try {
-      if (!transaction.id)
-        throw new Error("Transaction ID is required for update");
-      const transactionDTO = transaction.toDTO();
-
+      if (!transaction.id) throw new Error("Transação sem identificação.");
+      if (transaction.userId && transaction.userId !== uid) {
+        throw new Error("Não é possível alterar uma transação de outra conta.");
+      }
       const docRef = doc(db, this.collectionName, transaction.id);
-
-      const cleanedDTO = this.cleanObject({
-        ...transactionDTO,
-        paidAt: transactionDTO.paidAt
-          ? transactionDTO.paidAt.toISOString()
-          : undefined,
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) throw new Error("Transação não encontrada.");
+      assertOwned(snap.data(), uid);
+      const dto = transaction.toDTO();
+      const cleaned = cleanObject({
+        ...dto,
+        userId: uid,
+        date: dto.date ? dto.date.toISOString() : undefined,
+        updatedAt: new Date().toISOString(),
+        paidAt: dto.paidAt ? dto.paidAt.toISOString() : undefined,
       });
-      await updateDoc(docRef, cleanedDTO);
+      await updateDoc(docRef, cleaned);
     } catch (error) {
-      console.error(`Error updating transaction ${transaction.id}:`, error);
-      throw new Error("Error updating transaction");
+      console.error(`Erro ao atualizar transação ${transaction.id}:`, error);
+      throw error instanceof Error
+        ? error
+        : new Error("Erro ao atualizar a transação.");
     }
   }
 
   async markAsPaid(id: string): Promise<void> {
+    const uid = requireUid(this.getUid);
     try {
       const docRef = doc(db, this.collectionName, id);
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) throw new Error("Transação não encontrada.");
+      assertOwned(snap.data(), uid);
       await updateDoc(docRef, {
         isPaid: true,
         paidAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       });
     } catch (error) {
-      console.error(`Error marking transaction ${id} as paid:`, error);
-      throw new Error("Error marking transaction as paid");
+      console.error(`Erro ao marcar transação ${id} como paga:`, error);
+      throw error instanceof Error
+        ? error
+        : new Error("Erro ao registrar o pagamento.");
     }
   }
 
   async delete(id: string): Promise<void> {
+    const uid = requireUid(this.getUid);
     try {
       const docRef = doc(db, this.collectionName, id);
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) return;
+      assertOwned(snap.data(), uid);
       await deleteDoc(docRef);
     } catch (error) {
-      console.error(`Error deleting transaction ${id}:`, error);
-      throw new Error("Error deleting transaction");
+      console.error(`Erro ao excluir transação ${id}:`, error);
+      throw error instanceof Error
+        ? error
+        : new Error("Erro ao excluir a transação.");
     }
   }
 
-  private mapTransactionData(data: any, id: string): Transaction {
-    const date =
-      data.date instanceof Timestamp
-        ? data.date.toDate()
-        : new Date(data.date ?? Date.now());
-
-    const updatedAt =
-      data.updatedAt instanceof Timestamp
-        ? data.updatedAt.toDate()
-        : new Date(data.updatedAt ?? Date.now());
-
-    const paidAt = data.paidAt
-      ? data.paidAt instanceof Timestamp
-        ? data.paidAt.toDate()
-        : new Date(data.paidAt)
-      : undefined;
-
+  private mapTransactionData(
+    data: Record<string, unknown>,
+    id: string
+  ): Transaction {
+    const date = parseDateValue(data.date);
+    const updatedAt = parseDateValue(data.updatedAt);
+    const paidAt = data.paidAt ? parseDateValue(data.paidAt) : undefined;
     return new Transaction({
-      ...data,
+      ...(data as unknown as TransactionProps),
       id,
       date,
       updatedAt,
       paidAt,
-      customerId: data.customerId ?? undefined,
-    } as TransactionProps);
+      customerId: (data.customerId as string) ?? undefined,
+    });
   }
 }

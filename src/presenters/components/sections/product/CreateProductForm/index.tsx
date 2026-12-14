@@ -1,16 +1,17 @@
 // src/presenters/components/sections/product/CreateProductForm/index.tsx
 import React, { useState, useEffect } from "react";
+import { errorMessage } from "../../../../../utils/errorMessage";
 import { useProduct } from "../../../../contexts/ProductContext";
 import { Product } from "../../../../../domain/entities/Product";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
-import { ActiveViewProps } from "../../../../pages/Dashboard";
+import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./createProductForm.module.css";
 import { IoClose } from "react-icons/io5";
 import { FaBox } from "react-icons/fa6";
 
 interface Props {
   product?: Product;
-  handleActiveView: (view: ActiveViewProps, data?: any) => void;
+  handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
   onClose?: () => void;
 }
 
@@ -69,7 +70,8 @@ export const CreateProductForm: React.FC<Props> = ({
   const showProfit = cost > 0 && sale > 0;
 
   const handleClose = () => {
-    onClose ? onClose() : handleActiveView("products");
+    if (onClose) onClose();
+    else handleActiveView("products");
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -104,8 +106,8 @@ export const CreateProductForm: React.FC<Props> = ({
       }
 
       handleClose();
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }

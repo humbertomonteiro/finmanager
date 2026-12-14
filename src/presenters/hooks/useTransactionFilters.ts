@@ -46,7 +46,7 @@ export const useTransactionFilters = (
   }, []);
 
   const filteredTransactions = useMemo(() => {
-    let filtered = transactions.filter((transaction) => {
+    const filtered = transactions.filter((transaction) => {
       // Filtro por tipo
       const matchesType =
         filters.type === "all" || transaction.type === filters.type;
@@ -100,7 +100,7 @@ export const useTransactionFilters = (
 
     // Ordenação
     filtered.sort((a, b) => {
-      let aValue: any, bValue: any;
+      let aValue: string | number, bValue: string | number;
 
       switch (filters.sortBy) {
         case "date":
@@ -120,13 +120,11 @@ export const useTransactionFilters = (
           bValue = new Date(b.date!).getTime();
       }
 
-      if (typeof aValue === "string") {
-        return filters.sortOrder === "asc"
+      const cmp =
+        typeof aValue === "string" && typeof bValue === "string"
           ? aValue.localeCompare(bValue)
-          : bValue.localeCompare(aValue);
-      }
-
-      return filters.sortOrder === "asc" ? aValue - bValue : bValue - aValue;
+          : Number(aValue) - Number(bValue);
+      return filters.sortOrder === "asc" ? cmp : -cmp;
     });
 
     return filtered;

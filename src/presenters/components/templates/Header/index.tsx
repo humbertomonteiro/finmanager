@@ -2,13 +2,13 @@
 import React from "react";
 import styles from "./header.module.css";
 import { RxHamburgerMenu } from "react-icons/rx";
-import { ActiveViewProps } from "../../../pages/Dashboard";
+import { ActiveViewProps, type EditingData } from "../../../pages/Dashboard";
 import { GrTransaction } from "react-icons/gr";
 import { FaBox } from "react-icons/fa6";
 
 interface HeaderProps {
   onToggleSidebar: () => void;
-  handleActiveView: (view: ActiveViewProps, data?: any) => void;
+  handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
   activeView: ActiveViewProps;
 }
 

@@ -17,6 +17,7 @@ export interface TransactionItem {
 
 export interface TransactionProps {
   id?: string;
+  userId?: string;
   type: TransactionType;
   description?: string;
   value: number;
@@ -100,6 +101,9 @@ export class Transaction {
 
   get id() {
     return this.props.id;
+  }
+  get userId() {
+    return this.props.userId;
   }
   get type() {
     return this.props.type;

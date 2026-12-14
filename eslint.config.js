@@ -20,4 +20,9 @@ export default tseslint.config([
       globals: globals.browser,
     },
   },
+  {
+    // Contextos exportam Provider + hook; Dashboard exporta tipos de navegação.
+    files: ['src/presenters/contexts/**/*.{ts,tsx}', 'src/presenters/pages/Dashboard/**/*.tsx'],
+    rules: { 'react-refresh/only-export-components': 'off' },
+  },
 ])

@@ -3,115 +3,117 @@ import {
   getDoc,
   collection,
   getDocs,
+  query,
+  where,
   setDoc,
   updateDoc,
   deleteDoc,
-  Timestamp,
 } from "firebase/firestore";
 import { db } from "../../infrastructure/config/firebaseConfig";
 import type { ICategoryRepository } from "../../domain/interfaces/CategoryRepositoryInterface";
 import { Category, type CategoryProps } from "../../domain/entities/Category";
+import { assertOwned, cleanObject, parseDateValue, requireUid, type UidProvider } from "./owner";
 
 export class CategoryRepository implements ICategoryRepository {
-  private readonly collectionName: string;
-  constructor() {
-    this.collectionName = "categories";
-  }
+  private readonly collectionName = "categories";
 
-  cleanObject<T extends Record<string, any>>(obj: T): Partial<T> {
-    return Object.fromEntries(
-      Object.entries(obj).filter(([_, v]) => v !== undefined && v !== null)
-    ) as Partial<T>;
-  }
+  constructor(private readonly getUid: UidProvider) {}
 
-  async save(caegory: Category) {
+  async save(category: Category) {
+    const uid = requireUid(this.getUid);
+    if (category.userId && category.userId !== uid) {
+      throw new Error("Não é possível salvar uma categoria de outra conta.");
+    }
     try {
-      const caegoryDTO = caegory.toDTO();
-
-      const docRef = caegory.id
-        ? doc(db, this.collectionName, caegory.id)
+      const dto = category.toDTO();
+      const docRef = category.id
+        ? doc(db, this.collectionName, category.id)
         : doc(collection(db, this.collectionName));
-
-      const cleanedcaegory = this.cleanObject(caegoryDTO);
-
-      await setDoc(docRef, cleanedcaegory, { merge: true });
+      const cleaned = cleanObject({ ...dto, userId: uid });
+      await setDoc(docRef, cleaned, { merge: true });
       return docRef.id;
     } catch (error) {
-      console.error("Erro ao criar caegory:", error);
-      throw new Error("Error creating caegory");
+      console.error("Erro ao salvar categoria:", error);
+      throw new Error("Erro ao salvar a categoria. Tente novamente.");
     }
   }
 
   async getById(id: string) {
+    const uid = requireUid(this.getUid);
     try {
-      const docRef = doc(db, this.collectionName, id);
-      const docSnap = await getDoc(docRef);
-
+      const docSnap = await getDoc(doc(db, this.collectionName, id));
       if (!docSnap.exists()) return null;
-
       const data = docSnap.data();
+      if (data.userId !== uid) return null;
       return this.mapCategoryData(data, docSnap.id);
     } catch (error) {
-      console.log(`Erro ao buscar documento: ${id}, erro: ${error}`);
-      throw new Error("Error fetching caegory");
+      console.error(`Erro ao buscar categoria ${id}:`, error);
+      throw new Error("Erro ao buscar a categoria.");
     }
   }
 
   async getAll() {
+    const uid = requireUid(this.getUid);
     try {
-      const querySnapshot = await getDocs(collection(db, this.collectionName));
-
-      return querySnapshot.docs.map((doc) => {
-        const data = doc.data();
-        return this.mapCategoryData(data, doc.id);
-      });
+      const q = query(
+        collection(db, this.collectionName),
+        where("userId", "==", uid)
+      );
+      const querySnapshot = await getDocs(q);
+      return querySnapshot.docs.map((d) =>
+        this.mapCategoryData(d.data(), d.id)
+      );
     } catch (error) {
-      console.log(`Erro so buscar caegorys, erro: ${error}`);
-      throw new Error(`${error}`);
+      console.error("Erro ao buscar categorias:", error);
+      throw new Error("Erro ao carregar as categorias.");
     }
   }
 
-  async update(caegory: Category): Promise<void> {
+  async update(category: Category): Promise<void> {
+    const uid = requireUid(this.getUid);
     try {
-      if (!caegory.id) throw new Error("Category ID is required for update");
-      const caegoryDTO = caegory.toDTO();
-
-      const docRef = doc(db, this.collectionName, caegory.id);
-
-      const cleanedDTO = this.cleanObject(caegoryDTO);
-      await updateDoc(docRef, cleanedDTO);
+      if (!category.id) throw new Error("Categoria sem identificação.");
+      if (category.userId && category.userId !== uid) {
+        throw new Error("Não é possível alterar uma categoria de outra conta.");
+      }
+      const docRef = doc(db, this.collectionName, category.id);
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) throw new Error("Categoria não encontrada.");
+      assertOwned(snap.data(), uid);
+      const cleaned = cleanObject({ ...category.toDTO(), userId: uid });
+      await updateDoc(docRef, cleaned);
     } catch (error) {
-      console.error(`Error updating caegory ${caegory.id}:`, error);
-      throw new Error("Error updating caegory");
+      console.error(`Erro ao atualizar categoria ${category.id}:`, error);
+      throw error instanceof Error
+        ? error
+        : new Error("Erro ao atualizar a categoria.");
     }
   }
 
   async delete(id: string): Promise<void> {
+    const uid = requireUid(this.getUid);
     try {
       const docRef = doc(db, this.collectionName, id);
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) return;
+      assertOwned(snap.data(), uid);
       await deleteDoc(docRef);
     } catch (error) {
-      console.error(`Error deleting caegory ${id}:`, error);
-      throw new Error("Error deleting caegory");
+      console.error(`Erro ao excluir categoria ${id}:`, error);
+      throw error instanceof Error
+        ? error
+        : new Error("Erro ao excluir a categoria.");
     }
   }
 
-  private mapCategoryData(data: any, id: string): Category {
-    const createdAt =
-      data.createdAt instanceof Timestamp
-        ? data.createdAt.toDate()
-        : new Date(data.createdAt ?? Date.now());
-
-    const updatedAt =
-      data.updatedAt instanceof Timestamp
-        ? data.updatedAt.toDate()
-        : new Date(data.updatedAt ?? Date.now());
-
+  private mapCategoryData(data: Record<string, unknown>, id: string): Category {
+    const createdAt = parseDateValue(data.createdAt);
+    const updatedAt = parseDateValue(data.updatedAt);
     return new Category({
-      ...data,
+      ...(data as unknown as CategoryProps),
       id,
       createdAt,
       updatedAt,
-    } as CategoryProps);
+    });
   }
 }

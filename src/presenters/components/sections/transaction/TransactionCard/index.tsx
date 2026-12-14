@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import { Transaction } from "../../../../../domain/entities/Transaction";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { TransactionDetails } from "../TransactionDetails";
-import { ActiveViewProps } from "../../../../pages/Dashboard";
+import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./transactionCard.module.css";
 
 import { TbMoneybag, TbReportMoney } from "react-icons/tb";
@@ -14,7 +14,7 @@ import { GrTransaction } from "react-icons/gr";
 
 interface TransactionCardProps {
   transaction: Transaction;
-  handleActiveView: (view: ActiveViewProps, data?: any) => void;
+  handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
 }
 
 function getTypeConfig(type: string) {

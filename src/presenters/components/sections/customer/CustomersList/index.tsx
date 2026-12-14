@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from "react";
+import { errorMessage } from "../../../../../utils/errorMessage";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { Customer } from "../../../../../domain/entities/Customer";
@@ -69,8 +70,8 @@ export const CustomersList: React.FC = () => {
     if (!confirm(`Remover cliente "${customer.name}"?`)) return;
     try {
       await deleteCustomer(customer.id!);
-    } catch (err: any) {
-      alert(`Erro: ${err.message}`);
+    } catch (err) {
+      alert(`Erro: ${errorMessage(err)}`);
     }
   };
 

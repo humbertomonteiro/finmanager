@@ -1,16 +1,17 @@
 // src/presenters/components/sections/product/ProductCard/index.tsx
 import { useState } from "react";
+import { errorMessage } from "../../../../../utils/errorMessage";
 import { Product } from "../../../../../domain/entities/Product";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { useProduct } from "../../../../contexts/ProductContext";
-import { ActiveViewProps } from "../../../../pages/Dashboard";
+import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./productCard.module.css";
 import { MdEdit, MdDelete } from "react-icons/md";
 import { FaBox } from "react-icons/fa6";
 
 interface ProductCardProps {
   product: Product;
-  handleActiveView: (view: ActiveViewProps, data?: any) => void;
+  handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
 }
 
 export default function ProductCard({
@@ -41,8 +42,8 @@ export default function ProductCard({
     setDeleting(true);
     try {
       await deleteProduct(product.id!);
-    } catch (err: any) {
-      alert(`Erro: ${err.message}`);
+    } catch (err) {
+      alert(`Erro: ${errorMessage(err)}`);
     } finally {
       setDeleting(false);
     }

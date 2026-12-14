@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from "react";
+import { errorMessage } from "../../../../../utils/errorMessage";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { Customer } from "../../../../../domain/entities/Customer";
@@ -68,8 +69,8 @@ export const CustomerMigration: React.FC = () => {
       await assignTransactions(group.txs, id, group.displayName);
       await fetchCustomers();
       setAction(group.key, { status: "done", message: `Cliente criado e ${group.txs.length} transação(ões) vinculada(s).` });
-    } catch (err: any) {
-      setAction(group.key, { status: "error", message: err.message });
+    } catch (err) {
+      setAction(group.key, { status: "error", message: errorMessage(err) });
     }
   };
 
@@ -82,8 +83,8 @@ export const CustomerMigration: React.FC = () => {
     try {
       await assignTransactions(group.txs, customer.id!, customer.name);
       setAction(group.key, { status: "done", message: `${group.txs.length} transação(ões) vinculada(s) a "${customer.name}".` });
-    } catch (err: any) {
-      setAction(group.key, { status: "error", message: err.message });
+    } catch (err) {
+      setAction(group.key, { status: "error", message: errorMessage(err) });
     }
   };
 

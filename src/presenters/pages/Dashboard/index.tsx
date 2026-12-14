@@ -14,6 +14,10 @@ import { SystemResetSettings } from "../../components/sections/product/SystemRes
 import { CustomersList } from "../../components/sections/customer/CustomersList";
 import { CustomerMigration } from "../../components/sections/customer/CustomerMigration";
 import styles from "./dashboard.module.css";
+import { Product } from "../../../domain/entities/Product";
+import { Transaction } from "../../../domain/entities/Transaction";
+
+export type EditingData = Product | Transaction | null;
 
 import { MdDashboard, MdSettings } from "react-icons/md";
 import { FaBox, FaBoxes, FaUsers } from "react-icons/fa";
@@ -35,13 +39,13 @@ export type ActiveViewProps =
 const Dashboard: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [activeView, setActiveView] = useState<ActiveViewProps>("dashboard");
-  const [dataEditing, setDataEditing] = useState<any>(null);
+  const [dataEditing, setDataEditing] = useState<EditingData>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelType, setPanelType] = useState<"transaction" | "product" | null>(
     null
   );
 
-  const handleActiveView = useCallback((view: ActiveViewProps, data?: any) => {
+  const handleActiveView = useCallback((view: ActiveViewProps, data?: EditingData) => {
     setActiveView(view);
     setDataEditing(data ?? null);
 
@@ -225,7 +229,7 @@ const Dashboard: React.FC = () => {
           <div className={`${styles.panel} slideIn`}>
             {panelType === "transaction" && (
               <CreateTransactionForm
-                transaction={dataEditing}
+                transaction={dataEditing instanceof Transaction ? dataEditing : undefined}
                 handleActiveView={(v) => {
                   closePanel();
                   setActiveView(v);
@@ -235,7 +239,7 @@ const Dashboard: React.FC = () => {
             )}
             {panelType === "product" && (
               <CreateProductForm
-                product={dataEditing}
+                product={dataEditing instanceof Product ? dataEditing : undefined}
                 handleActiveView={(v) => {
                   closePanel();
                   setActiveView(v);

@@ -1,0 +1,113 @@
+rules_version = '2';
+
+// FinManager — regras de acesso do Firestore.
+// Princípio: cada documento pertence a uma conta (campo `userId`) e só o
+// dono lê/escreve. Anônimo não acessa nada; conta alheia não acessa nada.
+// A validação de tipos é propositalmente tolerante com os formatos que o
+// app já grava (datas como texto ISO ou Timestamp), mas rejeita valores
+// absurdos (texto gigante, preço negativo, tipo desconhecido).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwnerData(data) {
+      return signedIn() && data.userId == request.auth.uid;
+    }
+
+    function validNewOwner() {
+      return signedIn() && request.resource.data.userId == request.auth.uid;
+    }
+
+    function ownerUpdate() {
+      return isOwnerData(resource.data)
+        && request.resource.data.userId == resource.data.userId;
+    }
+
+    function shortString(value, max) {
+      return value is string && value.size() <= max;
+    }
+
+    function optShortString(data, field, max) {
+      return !(field in data) || data[field] == null || shortString(data[field], max);
+    }
+
+    function dateLike(value) {
+      return value is string || value is timestamp;
+    }
+
+    function validProduct(data) {
+      return shortString(data.name, 200)
+        && data.name.size() >= 2
+        && data.costPrice is number && data.costPrice >= 0
+        && data.salePrice is number && data.salePrice >= 0
+        && (!('stock' in data) || (data.stock is int && data.stock >= 0))
+        && optShortString(data, 'supplier', 200)
+        && optShortString(data, 'description', 1000);
+    }
+
+    function validCustomer(data) {
+      return shortString(data.name, 200)
+        && data.name.size() >= 2
+        && optShortString(data, 'phone', 40)
+        && optShortString(data, 'notes', 1000);
+    }
+
+    function validTransaction(data) {
+      return data.type in [
+          'sale', 'purchase', 'aporte', 'service', 'payment',
+          'credit_sale', 'credit_service', 'adjustment'
+        ]
+        && data.value is number
+        && (data.type == 'adjustment' || data.value > 0)
+        && data.value < 100000000
+        && optShortString(data, 'description', 1000)
+        && optShortString(data, 'customerName', 200)
+        && optShortString(data, 'customerId', 200)
+        && (!('discount' in data) || data.discount == null
+            || (data.discount is number && data.discount >= 0))
+        && (!('items' in data) || data.items == null
+            || (data.items is list && data.items.size() <= 200))
+        && (!('date' in data) || dateLike(data.date));
+    }
+
+    function validCategory(data) {
+      return shortString(data.name, 200) && data.name.size() >= 1;
+    }
+
+    match /products/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validProduct(request.resource.data);
+      allow update: if ownerUpdate() && validProduct(request.resource.data);
+      allow delete: if isOwnerData(resource.data);
+    }
+
+    match /customers/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validCustomer(request.resource.data);
+      allow update: if ownerUpdate() && validCustomer(request.resource.data);
+      allow delete: if isOwnerData(resource.data);
+    }
+
+    match /transactions/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validTransaction(request.resource.data);
+      allow update: if ownerUpdate() && validTransaction(request.resource.data);
+      allow delete: if isOwnerData(resource.data);
+    }
+
+    match /categories/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validCategory(request.resource.data);
+      allow update: if ownerUpdate() && validCategory(request.resource.data);
+      allow delete: if isOwnerData(resource.data);
+    }
+
+    // Qualquer outra coleção: negado por padrão.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,5 +1,6 @@
 // src/presenters/components/sections/product/StockAdjustmentForm/index.tsx
 import React, { useState, useMemo } from "react";
+import { errorMessage } from "../../../../../utils/errorMessage";
 import { useProduct } from "../../../../contexts/ProductContext";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import styles from "./stockAdjustmentForm.module.css";
@@ -39,8 +40,8 @@ export const StockAdjustmentForm: React.FC<Props> = () => {
       await updateProduct(prod);
       setSaved((prev) => ({ ...prev, [id]: true }));
       setTimeout(() => setSaved((prev) => ({ ...prev, [id]: false })), 2000);
-    } catch (err: any) {
-      alert(`Erro: ${err.message}`);
+    } catch (err) {
+      alert(`Erro: ${errorMessage(err)}`);
     } finally {
       setSaving(null);
     }
