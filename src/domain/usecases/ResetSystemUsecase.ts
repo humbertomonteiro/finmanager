@@ -3,9 +3,13 @@ import { ProductRepository } from "../../infrastructure/repositories/FirebasePro
 import { TransactionRepository } from "../../infrastructure/repositories/FirebaseTransactionRepository";
 import { CustomerRepository } from "../../infrastructure/repositories/FirebaseCustomerRepository";
 import { CategoryRepository } from "../../infrastructure/repositories/FirebaseCategoryRepository";
+import type { ICreditPaymentRepository } from "../interfaces/CreditPaymentRepositoryInterface";
+import type { IFiadoChargeRepository } from "../interfaces/FiadoChargeRepositoryInterface";
+import type { IOrderRepository } from "../interfaces/OrderRepositoryInterface";
+import type { ISettingsRepository } from "../interfaces/SettingsRepositoryInterface";
 
 export type ResetType =
-  | "full" // Apaga tudo (produtos + transações + clientes + categorias)
+  | "full" // Apaga tudo (produtos + transações + clientes + categorias + fiado + configurações)
   | "transactions" // Apaga transações e zera o estoque
   | "transactions_keep_stock" // Apaga transações mas mantém stock atual
   | "products"; // Apaga apenas produtos
@@ -15,7 +19,11 @@ export class ResetSystemUsecase {
     private readonly productRepository: ProductRepository,
     private readonly transactionRepository: TransactionRepository,
     private readonly customerRepository?: CustomerRepository,
-    private readonly categoryRepository?: CategoryRepository
+    private readonly categoryRepository?: CategoryRepository,
+    private readonly creditPaymentRepository?: ICreditPaymentRepository,
+    private readonly fiadoChargeRepository?: IFiadoChargeRepository,
+    private readonly settingsRepository?: ISettingsRepository,
+    private readonly orderRepository?: IOrderRepository
   ) {}
 
   async execute(resetType: ResetType): Promise<void> {
@@ -45,10 +53,30 @@ export class ResetSystemUsecase {
     }
   }
 
-  // Reset completo: apaga produtos, transações, clientes e categorias da conta
+  /**
+   * Apaga pagamentos e cobranças de fiado, pedidos e pagamentos de
+   * pedidos, e depois as transações. Pedidos são registros financeiros
+   * como as transações: os resets de transações os apagam junto para o
+   * caixa não ficar com recebimentos órfãos. Usa deleteForReset porque
+   * a exclusão comum bloqueia fiado com pagamento registrado (proteção
+   * do dia a dia); no reset, tudo sai junto, depois de backup e senha.
+   */
+  private async deleteAllTransactions(): Promise<void> {
+    await this.creditPaymentRepository?.deleteAllForOwner();
+    await this.fiadoChargeRepository?.deleteAllForOwner();
+    await this.orderRepository?.deleteAllForOwner();
+    const transactions = await this.transactionRepository.getAll();
+    for (const transaction of transactions) {
+      if (transaction.id) {
+        await this.transactionRepository.deleteForReset(transaction.id);
+      }
+    }
+  }
+
+  // Reset completo: apaga produtos, transações, clientes, categorias,
+  // fiado e configurações da conta
   private async fullReset(): Promise<void> {
     const products = await this.productRepository.getAll();
-    const transactions = await this.transactionRepository.getAll();
     const customers = this.customerRepository
       ? await this.customerRepository.getAll()
       : [];
@@ -56,12 +84,8 @@ export class ResetSystemUsecase {
       ? await this.categoryRepository.getAll()
       : [];
 
-    // Apagar todas as transações
-    for (const transaction of transactions) {
-      if (transaction.id) {
-        await this.transactionRepository.delete(transaction.id);
-      }
-    }
+    await this.deleteAllTransactions();
+    await this.settingsRepository?.deleteForOwner();
 
     // Apagar todos os produtos
     for (const product of products) {
@@ -86,14 +110,8 @@ export class ResetSystemUsecase {
   // Apaga transações e zera stocks
   private async resetTransactionsAndStock(): Promise<void> {
     const products = await this.productRepository.getAll();
-    const transactions = await this.transactionRepository.getAll();
 
-    // Apagar todas as transações
-    for (const transaction of transactions) {
-      if (transaction.id) {
-        await this.transactionRepository.delete(transaction.id);
-      }
-    }
+    await this.deleteAllTransactions();
 
     // Zerar o estoque de todos os produtos
     for (const product of products) {
@@ -114,13 +132,6 @@ export class ResetSystemUsecase {
 
   // Apaga apenas transações, mantém produtos com stock atual
   private async resetTransactionsOnly(): Promise<void> {
-    const transactions = await this.transactionRepository.getAll();
-
-    // Apagar todas as transações
-    for (const transaction of transactions) {
-      if (transaction.id) {
-        await this.transactionRepository.delete(transaction.id);
-      }
-    }
+    await this.deleteAllTransactions();
   }
 }

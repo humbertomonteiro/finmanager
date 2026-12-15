@@ -3,13 +3,22 @@
  * Funções puras de montagem/validação — testáveis sem Firestore.
  */
 
-export const BACKUP_VERSION = 1;
+// Versão 2: dinheiro em centavos inteiros. A importação aceita a versão 1
+// (reais com decimais) e converte para centavos ao gravar.
+// Versão 3: fiado/WhatsApp — pagamentos de fiado, cobranças e configurações.
+// Versão 4: pedidos da gráfica — pedidos e pagamentos de pedidos.
+export const BACKUP_VERSION = 4;
 
 export const BACKUP_COLLECTIONS = [
   "products",
   "customers",
   "transactions",
   "categories",
+  "creditPayments",
+  "fiadoCharges",
+  "settings",
+  "orders",
+  "orderPayments",
 ] as const;
 
 export type BackupCollection = (typeof BACKUP_COLLECTIONS)[number];
@@ -41,12 +50,9 @@ export function buildBackup(
 export function backupCounts(
   backup: BackupFile
 ): Record<BackupCollection, number> {
-  return {
-    products: backup.collections.products.length,
-    customers: backup.collections.customers.length,
-    transactions: backup.collections.transactions.length,
-    categories: backup.collections.categories.length,
-  };
+  return Object.fromEntries(
+    BACKUP_COLLECTIONS.map((name) => [name, backup.collections[name].length])
+  ) as Record<BackupCollection, number>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -81,7 +81,7 @@ export const ProductSearchInput: React.FC<ProductSearchInputProps> = ({
   };
 
   const price = (p: Product) =>
-    type === "sale" ? p.salePrice : p.costPrice;
+    type === "sale" ? p.salePriceCents : p.costPriceCents;
 
   return (
     <div className={styles.wrapper}>

@@ -10,6 +10,7 @@ import { CreateTransactionForm } from "../../components/sections/transaction/Cre
 import { CreateProductForm } from "../../components/sections/product/CreateProductForm";
 import { StockAdjustmentForm } from "../../components/sections/product/StockAdjustmentForm";
 import { CreditSalesList } from "../../components/sections/transaction/CreditSalesList";
+import { OrdersList } from "../../components/sections/order/OrdersList";
 import { SystemResetSettings } from "../../components/sections/product/SystemResetSettings";
 import { CustomersList } from "../../components/sections/customer/CustomersList";
 import { CustomerMigration } from "../../components/sections/customer/CustomerMigration";
@@ -21,6 +22,7 @@ export type EditingData = Product | Transaction | null;
 
 import { MdDashboard, MdSettings } from "react-icons/md";
 import { FaBox, FaBoxes, FaUsers } from "react-icons/fa";
+import { FaClipboardList } from "react-icons/fa";
 import { GrTransaction } from "react-icons/gr";
 import { FaPlus, FaUserGroup } from "react-icons/fa6";
 
@@ -33,6 +35,7 @@ export type ActiveViewProps =
   | "adjust-stock"
   | "credit-sales"
   | "credit-customers"
+  | "orders"
   | "customer-migration"
   | "system-settings";
 
@@ -139,6 +142,17 @@ const Dashboard: React.FC = () => {
       },
     },
     {
+      id: "orders",
+      label: "Pedidos da Gráfica",
+      icon: <FaClipboardList />,
+      group: "Gráfica",
+      onClick: () => {
+        setActiveView("orders");
+        setIsSidebarOpen(false);
+      },
+      showBadge: true,
+    },
+    {
       id: "customer-migration",
       label: "Migrar Fiados",
       icon: <MdSettings />,
@@ -178,6 +192,8 @@ const Dashboard: React.FC = () => {
         return <CreditSalesList />;
       case "credit-customers":
         return <CustomersList />;
+      case "orders":
+        return <OrdersList />;
       case "customer-migration":
         return <CustomerMigration />;
       case "system-settings":

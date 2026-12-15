@@ -1,8 +1,22 @@
 // src/presenters/components/contents/DashboardContent/index.tsx
 import { useMemo, useState } from "react";
 import { useTransaction } from "../../../contexts/TransactionContext";
+import { useOrders } from "../../../contexts/OrderContext";
 import { useProduct } from "../../../contexts/ProductContext";
 import { formatCurrency } from "../../../../utils/formatCurrency";
+import {
+  addDaysCivil,
+  formatCivilDate,
+  startOfMonthCivil,
+  todayCivilDate,
+  type CivilPeriod,
+} from "../../../../domain/civilDate";
+import { summarizeTransactions } from "../../../../domain/services/FinancialSummary";
+import {
+  deliveryLabel,
+  ordersDueThisWeek,
+  summarizeOrders,
+} from "../../../../domain/services/orders";
 import { ActiveViewProps } from "../../../pages/Dashboard";
 import styles from "./dashboardContent.module.css";
 
@@ -15,23 +29,12 @@ const PERIOD_LABELS: Record<Period, string> = {
   all: "Tudo",
 };
 
-function filterByPeriod<T extends { date?: Date }>(
-  items: T[],
-  period: Period
-): T[] {
-  if (period === "all") return items;
-  const now = new Date();
-  const start = new Date();
-  if (period === "today") {
-    start.setHours(0, 0, 0, 0);
-  } else if (period === "week") {
-    start.setDate(now.getDate() - 6);
-    start.setHours(0, 0, 0, 0);
-  } else if (period === "month") {
-    start.setDate(1);
-    start.setHours(0, 0, 0, 0);
-  }
-  return items.filter((t) => t.date && new Date(t.date) >= start);
+function periodBounds(period: Period): CivilPeriod {
+  const today = todayCivilDate();
+  if (period === "today") return { startCivil: today, endCivil: today };
+  if (period === "week") return { startCivil: addDaysCivil(today, -6), endCivil: today };
+  if (period === "month") return { startCivil: startOfMonthCivil(today), endCivil: today };
+  return {};
 }
 
 interface DashboardContentProps {
@@ -41,93 +44,59 @@ interface DashboardContentProps {
 export const DashboardContent: React.FC<DashboardContentProps> = ({
   handleActiveView,
 }) => {
-  const { transactions } = useTransaction();
+  const { transactions, creditPayments } = useTransaction();
+  const { orders, orderPayments } = useOrders();
   const { products } = useProduct();
   const [period, setPeriod] = useState<Period>("month");
 
-  // Mapa produtoId -> custo para cálculo de lucro
-  const costMap = useMemo(() => {
-    return products.reduce<Record<string, number>>((acc, p) => {
-      if (p.id) acc[p.id] = p.costPrice;
-      return acc;
-    }, {});
-  }, [products]);
-
-  const filtered = useMemo(
-    () => filterByPeriod(transactions, period),
-    [transactions, period]
+  const summary = useMemo(
+    () =>
+      summarizeTransactions(
+        transactions,
+        periodBounds(period),
+        creditPayments,
+        orders,
+        orderPayments
+      ),
+    [transactions, period, creditPayments, orders, orderPayments]
+  );
+  const allTime = useMemo(
+    () =>
+      summarizeTransactions(transactions, undefined, creditPayments, orders, orderPayments),
+    [transactions, creditPayments, orders, orderPayments]
   );
 
-  // ── KPIs ──────────────────────────────────────────────────────────────────
-  const kpis = useMemo(() => {
-    let revenue = 0;
-    let grossProfit = 0;
-    let saleCount = 0;
-
-    for (const t of filtered) {
-      const isSale = t.type === "sale";
-      const isCreditSale = t.type === "credit_sale" && t.isPaid;
-      const isService = t.type === "service";
-      const isCreditService = t.type === "credit_service" && t.isPaid;
-
-      if (isSale || isCreditSale || isService || isCreditService) {
-        revenue += t.value;
-      }
-
-      if (isSale || isCreditSale) {
-        saleCount += 1;
-        // Lucro bruto: receita - custo dos itens vendidos
-        if (t.items && t.items.length > 0) {
-          for (const item of t.items) {
-            const cost = costMap[item.productId] ?? 0;
-            grossProfit += (item.unitPrice - cost) * item.quantity;
-          }
-        } else {
-          // Venda sem itens detalhados: não conseguimos calcular custo
-          grossProfit += t.value;
-        }
-      }
-
-      if (isService || isCreditService) {
-        grossProfit += t.value; // serviço: lucro = valor integral
-      }
-    }
-
-    const avgTicket = saleCount > 0 ? revenue / saleCount : 0;
-    const margin = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
-
-    return { revenue, grossProfit, avgTicket, saleCount, margin };
-  }, [filtered, costMap]);
+  // ── KPIs (competência: pela data da venda) ─────────────────────────────
+  const kpis = {
+    revenue: summary.accrualRevenueCents,
+    grossProfit: summary.grossProfitCents,
+    avgTicket: summary.productTicketCents,
+    saleCount: summary.productSaleCount,
+    margin: summary.grossMarginPercent,
+    cashInflow: summary.cashInflowCents,
+    unknownCosts:
+      summary.salesWithoutCostSnapshot +
+      summary.servicesWithoutCost +
+      summary.ordersWithoutCost,
+  };
 
   // ── Saldo em Caixa (sempre sobre TODAS as transações, sem filtro) ─────────
-  const caixa = useMemo(() => {
-    let vendas = 0;
-    let servicos = 0;
-    let aportes = 0;
-    let fiadosRecebidos = 0;
-    let compras = 0;
-    let pagamentos = 0;
-
-    for (const t of transactions) {
-      switch (t.type) {
-        case "sale":                                    vendas          += t.value; break;
-        case "service":                                 servicos        += t.value; break;
-        case "aporte":                                  aportes         += t.value; break;
-        case "purchase":                                compras         += t.value; break;
-        case "payment":                                 pagamentos      += t.value; break;
-        case "credit_sale":
-        case "credit_service":
-          if (t.isPaid)                                 fiadosRecebidos += t.value;
-          break;
-      }
-    }
-
-    const entradas = vendas + servicos + aportes + fiadosRecebidos;
-    const saidas   = compras + pagamentos;
-    const saldo    = entradas - saidas;
-
-    return { saldo, entradas, saidas, vendas, servicos, aportes, fiadosRecebidos, compras, pagamentos };
-  }, [transactions]);
+  const caixa = {
+    saldo: allTime.cashBalanceCents,
+    entradas: allTime.cashInflowCents,
+    saidas: allTime.cashOutflowCents,
+    vendas: allTime.cashSalesCents,
+    servicos: allTime.cashServicesCents,
+    aportes: allTime.capitalContributionsCents,
+    fiadosRecebidos: allTime.cashCreditReceivedCents,
+    pedidosRecebidos: allTime.cashOrderReceivedCents,
+    compras: transactions
+      .filter((t) => t.type === "purchase")
+      .reduce((s, t) => s + t.valueCents, 0),
+    pagamentos: transactions
+      .filter((t) => t.type === "payment")
+      .reduce((s, t) => s + t.valueCents, 0),
+  };
 
   // ── Estoque ───────────────────────────────────────────────────────────────
   const stockInfo = useMemo(() => {
@@ -136,7 +105,7 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
       (p) => (p.stock ?? 0) > 0 && (p.stock ?? 0) <= 10
     );
     const totalValue = products.reduce(
-      (s, p) => s + p.costPrice * (p.stock ?? 0),
+      (s, p) => s + p.costPriceCents * (p.stock ?? 0),
       0
     );
     return { outOfStock, lowStock, totalValue };
@@ -145,13 +114,12 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
   // ── Fiado ─────────────────────────────────────────────────────────────────
   const creditInfo = useMemo(() => {
     const pending = transactions.filter(
-      (t) =>
-        (t.type === "credit_sale" || t.type === "credit_service") && !t.isPaid
+      (t) => t.isCredit && t.remainingCents > 0
     );
-    const totalPending = pending.reduce((s, t) => s + t.value, 0);
+    const totalPending = pending.reduce((s, t) => s + t.remainingCents, 0);
     const byCustomer = pending.reduce<Record<string, number>>((acc, t) => {
       const name = t.customerName || "Sem nome";
-      acc[name] = (acc[name] ?? 0) + t.value;
+      acc[name] = (acc[name] ?? 0) + t.remainingCents;
       return acc;
     }, {});
     const topDebtors = Object.entries(byCustomer)
@@ -163,6 +131,15 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
 
   const hasStockAlerts =
     stockInfo.outOfStock.length > 0 || stockInfo.lowStock.length > 0;
+
+  // ── Pedidos da gráfica ────────────────────────────────────────────────────
+  const ordersInfo = useMemo(() => {
+    const today = todayCivilDate();
+    return {
+      summary: summarizeOrders(orders, today),
+      dueThisWeek: ordersDueThisWeek(orders, today),
+    };
+  }, [orders]);
 
   return (
     <div className={styles.container}>
@@ -195,7 +172,7 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
         <h2 className={styles.sectionTitle}>Financeiro</h2>
         <div className={styles.kpiGrid}>
           <KpiCard
-            label="Faturamento"
+            label="Vendido (competência)"
             value={formatCurrency(kpis.revenue)}
             variant="green"
             icon={
@@ -203,7 +180,7 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
                 <path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6" />
               </svg>
             }
-            subtitle={`${kpis.saleCount} ${kpis.saleCount === 1 ? "venda" : "vendas"}`}
+            subtitle={`${kpis.saleCount} ${kpis.saleCount === 1 ? "venda" : "vendas"} · entrou em caixa ${formatCurrency(kpis.cashInflow)}`}
           />
           <KpiCard
             label="Lucro Bruto"
@@ -215,7 +192,11 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
                 <polyline points="16 7 22 7 22 13" />
               </svg>
             }
-            subtitle={`Margem ${kpis.margin.toFixed(1)}%`}
+            subtitle={
+              kpis.unknownCosts > 0
+                ? `Margem ${kpis.margin.toFixed(1)}% · ${kpis.unknownCosts} sem custo informado`
+                : `Margem ${kpis.margin.toFixed(1)}%`
+            }
           />
           <KpiCard
             label="Ticket Médio"
@@ -227,7 +208,7 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
                 <line x1="1" y1="10" x2="23" y2="10" />
               </svg>
             }
-            subtitle="por venda"
+            subtitle="por venda de produto"
           />
           <KpiCard
             label="Nº de Vendas"
@@ -421,6 +402,73 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
           )}
         </div>
       </section>
+
+      {/* ── Pedidos da gráfica ── */}
+      <section className={styles.section}>
+        <div className={styles.sectionHeader}>
+          <h2 className={styles.sectionTitle}>Pedidos da Gráfica</h2>
+          <button
+            className={styles.sectionLink}
+            onClick={() => handleActiveView("orders")}
+          >
+            Ver todos →
+          </button>
+        </div>
+
+        <div className={styles.creditGrid}>
+          <div className={`${styles.creditSummaryCard} ${ordersInfo.summary.receivableCents > 0 ? styles.creditCardAmber : styles.creditCardOk}`}>
+            <div className={styles.creditSummaryTop}>
+              <div>
+                <div className={styles.creditLabel}>A receber de pedidos</div>
+                <div className={styles.creditValue}>
+                  {formatCurrency(ordersInfo.summary.receivableCents)}
+                </div>
+              </div>
+              <div className={styles.creditBadge}>
+                {ordersInfo.summary.receivableCount}
+              </div>
+            </div>
+            <div className={styles.creditMeta}>
+              {ordersInfo.summary.overdueCount > 0
+                ? `${ordersInfo.summary.overdueCount} ${ordersInfo.summary.overdueCount === 1 ? "pedido atrasado" : "pedidos atrasados"} · `
+                : ""}
+              {ordersInfo.summary.inProductionCount} em produção ·{" "}
+              {ordersInfo.summary.readyCount} prontos ·{" "}
+              {ordersInfo.summary.waitingDepositCount} aguardando sinal
+            </div>
+          </div>
+
+          {ordersInfo.dueThisWeek.length > 0 ? (
+            <div className={styles.debtorsCard}>
+              <div className={styles.debtorsTitle}>Entregas esta semana</div>
+              <div className={styles.debtorsList}>
+                {ordersInfo.dueThisWeek.slice(0, 4).map((order) => (
+                  <div key={order.id} className={styles.debtorRow}>
+                    <div className={styles.debtorAvatar}>
+                      {order.customerName.slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className={styles.debtorName}>
+                      {order.title} · {order.customerName}
+                    </div>
+                    <div className={styles.debtorAmount}>
+                      {deliveryLabel(order)} · {formatCivilDate(order.deliveryDateCivil)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className={styles.creditEmpty}>
+              <span className={styles.allGoodIcon}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              </span>
+              Nenhuma entrega esta semana
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 };
@@ -435,6 +483,7 @@ interface CaixaCardProps {
     servicos: number;
     aportes: number;
     fiadosRecebidos: number;
+    pedidosRecebidos: number;
     compras: number;
     pagamentos: number;
   };
@@ -453,7 +502,7 @@ function CaixaCard({ caixa, creditPending }: CaixaCardProps) {
           <div className={`${styles.caixaValue} ${isPositive ? styles.caixaValuePositive : styles.caixaValueNegative}`}>
             {formatCurrency(caixa.saldo)}
           </div>
-          <div className={styles.caixaMeta}>Acumulado total · todas as transações</div>
+          <div className={styles.caixaMeta}>Dinheiro que entrou e saiu · acumulado total</div>
         </div>
 
         <div className={styles.caixaRight}>
@@ -495,10 +544,11 @@ function CaixaCard({ caixa, creditPending }: CaixaCardProps) {
         <div className={styles.caixaDetail}>
           <div className={styles.caixaDetailCol}>
             <div className={styles.caixaDetailTitle}>Entradas</div>
-            <DetailRow label="Vendas"            value={caixa.vendas}           color="green" />
-            <DetailRow label="Serviços"          value={caixa.servicos}         color="green" />
-            <DetailRow label="Aportes"           value={caixa.aportes}          color="green" />
+            <DetailRow label="Vendas recebidas"  value={caixa.vendas}           color="green" />
+            <DetailRow label="Serviços recebidos" value={caixa.servicos}         color="green" />
             <DetailRow label="Fiados recebidos"  value={caixa.fiadosRecebidos}  color="green" />
+            <DetailRow label="Pedidos recebidos" value={caixa.pedidosRecebidos} color="green" />
+            <DetailRow label="Aportes (capital)" value={caixa.aportes}          color="green" />
           </div>
           <div className={styles.caixaDetailDivider} />
           <div className={styles.caixaDetailCol}>
