@@ -1,6 +1,7 @@
 // src/hooks/useTransactionFilters.ts
 import { useState, useMemo, useEffect } from "react";
 import { Transaction } from "../../domain/entities/Transaction";
+import { startOfMonthCivil, todayCivilDate } from "../../domain/civilDate";
 import { FilterState, SortField, SortOrder } from "../../types/filters";
 
 interface UseTransactionFiltersReturn {
@@ -32,16 +33,13 @@ export const useTransactionFilters = (
 
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Configurar datas padrão para o mês atual
+  // Configurar datas padrão para o mês atual (datas civis)
   useEffect(() => {
-    const now = new Date();
-    const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-    const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-
+    const today = todayCivilDate();
     setFilters((prev) => ({
       ...prev,
-      startDate: prev.startDate || firstDay.toISOString().split("T")[0],
-      endDate: prev.endDate || lastDay.toISOString().split("T")[0],
+      startDate: prev.startDate || startOfMonthCivil(today),
+      endDate: prev.endDate || today,
     }));
   }, []);
 
@@ -78,19 +76,13 @@ export const useTransactionFilters = (
           item.name.toLowerCase().includes(filters.searchTerm.toLowerCase())
         );
 
-      // Filtro por data
-      const transactionDate = new Date(transaction.date!);
-      const start = filters.startDate ? new Date(filters.startDate) : null;
-      const end = filters.endDate ? new Date(filters.endDate) : null;
-
+      // Filtro por data civil (AAAA-MM-DD)
       let matchesDate = true;
-      if (start) {
-        start.setHours(0, 0, 0, 0);
-        matchesDate = matchesDate && transactionDate >= start;
+      if (filters.startDate) {
+        matchesDate = matchesDate && transaction.dateCivil >= filters.startDate;
       }
-      if (end) {
-        end.setHours(23, 59, 59, 999);
-        matchesDate = matchesDate && transactionDate <= end;
+      if (filters.endDate) {
+        matchesDate = matchesDate && transaction.dateCivil <= filters.endDate;
       }
 
       return (
@@ -104,20 +96,20 @@ export const useTransactionFilters = (
 
       switch (filters.sortBy) {
         case "date":
-          aValue = new Date(a.date!).getTime();
-          bValue = new Date(b.date!).getTime();
+          aValue = a.dateCivil;
+          bValue = b.dateCivil;
           break;
         case "value":
-          aValue = a.value;
-          bValue = b.value;
+          aValue = a.valueCents;
+          bValue = b.valueCents;
           break;
         case "type":
           aValue = a.type;
           bValue = b.type;
           break;
         default:
-          aValue = new Date(a.date!).getTime();
-          bValue = new Date(b.date!).getTime();
+          aValue = a.dateCivil;
+          bValue = b.dateCivil;
       }
 
       const cmp =

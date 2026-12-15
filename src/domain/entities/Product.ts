@@ -1,11 +1,15 @@
+import { legacyMoneyToCents } from "../money";
+
 export interface ProductProps {
   id?: string;
   userId?: string;
   name: string;
   code: number;
-  costPrice: number;
-  salePrice: number;
-  lastSalePrice?: number;
+  /** Preço de custo em centavos inteiros. */
+  costPriceCents: number;
+  /** Preço de venda em centavos inteiros. */
+  salePriceCents: number;
+  lastSalePriceCents?: number;
   supplier: string | null;
   description?: string;
   stock?: number;
@@ -13,41 +17,76 @@ export interface ProductProps {
   updatedAt?: Date;
 }
 
+/** Entrada tolerante: aceita campos legados em reais e normaliza para centavos. */
+export interface ProductInput extends Omit<ProductProps, "costPriceCents" | "salePriceCents"> {
+  costPriceCents?: number;
+  salePriceCents?: number;
+  costPrice?: number;
+  salePrice?: number;
+  lastSalePrice?: number;
+}
+
+function resolveCents(cents: number | undefined, legacy: number | undefined, field: string): number {
+  if (typeof cents === "number") return cents;
+  if (typeof legacy === "number") return legacyMoneyToCents(legacy);
+  throw new Error(`O campo ${field} é obrigatório.`);
+}
+
 export class Product {
   private readonly props: ProductProps;
 
-  constructor(props: ProductProps) {
+  constructor(input: ProductInput) {
+    const costPriceCents = resolveCents(input.costPriceCents, input.costPrice, "preço de custo");
+    const salePriceCents = resolveCents(input.salePriceCents, input.salePrice, "preço de venda");
+    const lastSalePriceCents =
+      typeof input.lastSalePriceCents === "number"
+        ? input.lastSalePriceCents
+        : typeof input.lastSalePrice === "number"
+          ? legacyMoneyToCents(input.lastSalePrice)
+          : undefined;
+
     this.props = {
-      ...props,
-      code: props.code || this.generateCode(),
-      stock: props.stock || 0,
-      supplier: props.supplier || "Desconhecido",
-      createdAt: props.createdAt || new Date(),
-      updatedAt: props.updatedAt || new Date(),
+      id: input.id,
+      userId: input.userId,
+      name: input.name,
+      code: input.code || this.generateCode(),
+      costPriceCents,
+      salePriceCents,
+      lastSalePriceCents,
+      supplier: input.supplier || "Desconhecido",
+      description: input.description,
+      stock: input.stock ?? 0,
+      createdAt: input.createdAt || new Date(),
+      updatedAt: input.updatedAt || new Date(),
     };
 
     this.validate();
   }
 
   private validate() {
-    if (this.name.length <= 1) {
-      throw new Error("Name must be more than 2 characters.");
+    if (!this.props.name || this.props.name.trim().length < 2) {
+      throw new Error("O nome do produto precisa ter ao menos 2 caracteres.");
     }
-
-    if (this.costPrice <= 0) {
-      throw new Error("Cost price must be greater than 0.");
+    if (!Number.isSafeInteger(this.props.costPriceCents) || this.props.costPriceCents <= 0) {
+      throw new Error("O preço de custo precisa ser maior que zero.");
     }
-
-    if (this.salePrice <= 0) {
-      throw new Error("Sale price must be greater than 0.");
+    if (!Number.isSafeInteger(this.props.salePriceCents) || this.props.salePriceCents <= 0) {
+      throw new Error("O preço de venda precisa ser maior que zero.");
     }
-
-    if (this.salePrice < this.costPrice) {
-      throw new Error("Sale price cannot be less than cost price.");
+    if (this.props.salePriceCents < this.props.costPriceCents) {
+      throw new Error("O preço de venda não pode ser menor que o preço de custo.");
     }
-
-    if (this.stock && this.stock < 0) {
-      throw new Error("Stock cannot be negative.");
+    if (
+      this.props.lastSalePriceCents !== undefined &&
+      (!Number.isSafeInteger(this.props.lastSalePriceCents) || this.props.lastSalePriceCents < 0)
+    ) {
+      throw new Error("O preço de venda anterior é inválido.");
+    }
+    if (!Number.isSafeInteger(this.props.stock) || (this.props.stock ?? 0) < 0) {
+      throw new Error("O estoque não pode ser negativo.");
+    }
+    if (!Number.isSafeInteger(this.props.code) || this.props.code < 0) {
+      throw new Error("O código do produto é inválido.");
     }
   }
 
@@ -58,34 +97,60 @@ export class Product {
   }
 
   public updateStock(amount: number, type: "purchase" | "sale") {
+    if (!Number.isSafeInteger(amount) || amount < 0) {
+      throw new Error("A quantidade precisa ser um número inteiro maior ou igual a zero.");
+    }
     if (type === "purchase") {
       this.props.stock = (this.props.stock || 0) + amount;
-    } else if (type === "sale") {
+    } else {
       const currentStock = this.props.stock || 0;
       if (currentStock < amount) {
         throw new Error(
-          `Larger quantity than is in stock, product: ${this.props.name}, stock = ${this.props.stock}`
+          `Estoque insuficiente para "${this.props.name}": disponível ${currentStock}, solicitado ${amount}.`
         );
       }
       this.props.stock = currentStock - amount;
     }
-
     this.props.updatedAt = new Date();
   }
 
   // Método para ajuste manual de estoque (usado em ajustes e resets)
   public setStock(newStock: number) {
-    if (newStock < 0) {
-      throw new Error("Stock cannot be negative.");
+    if (!Number.isSafeInteger(newStock) || newStock < 0) {
+      throw new Error("O estoque não pode ser negativo.");
     }
     this.props.stock = newStock;
     this.props.updatedAt = new Date();
   }
 
-  public changeSalePrice(newPrice: number) {
-    if (newPrice <= 0) throw new Error("Sale price must be greater than 0.");
-    this.props.lastSalePrice = this.props.salePrice;
-    this.props.salePrice = newPrice;
+  public changeSalePrice(newPriceCents: number) {
+    if (!Number.isSafeInteger(newPriceCents) || newPriceCents <= 0) {
+      throw new Error("O preço de venda precisa ser maior que zero.");
+    }
+    if (newPriceCents < this.props.costPriceCents) {
+      throw new Error("O preço de venda não pode ser menor que o preço de custo.");
+    }
+    this.props.lastSalePriceCents = this.props.salePriceCents;
+    this.props.salePriceCents = newPriceCents;
+    this.props.updatedAt = new Date();
+  }
+
+  public changePrices(costPriceCents: number, salePriceCents: number) {
+    if (!Number.isSafeInteger(costPriceCents) || costPriceCents <= 0) {
+      throw new Error("O preço de custo precisa ser maior que zero.");
+    }
+    if (!Number.isSafeInteger(salePriceCents) || salePriceCents <= 0) {
+      throw new Error("O preço de venda precisa ser maior que zero.");
+    }
+    if (salePriceCents < costPriceCents) {
+      throw new Error("O preço de venda não pode ser menor que o preço de custo.");
+    }
+    if (salePriceCents !== this.props.salePriceCents) {
+      this.props.lastSalePriceCents = this.props.salePriceCents;
+    }
+    this.props.costPriceCents = costPriceCents;
+    this.props.salePriceCents = salePriceCents;
+    this.props.updatedAt = new Date();
   }
 
   get id() {
@@ -100,14 +165,14 @@ export class Product {
   get code() {
     return this.props.code;
   }
-  get costPrice() {
-    return this.props.costPrice;
+  get costPriceCents() {
+    return this.props.costPriceCents;
   }
-  get salePrice() {
-    return this.props.salePrice;
+  get salePriceCents() {
+    return this.props.salePriceCents;
   }
-  get lastSalePrice() {
-    return this.props.lastSalePrice;
+  get lastSalePriceCents() {
+    return this.props.lastSalePriceCents;
   }
   get description() {
     return this.props.description;
@@ -124,8 +189,11 @@ export class Product {
   get updateAt() {
     return this.props.updatedAt;
   }
+  get updatedAt() {
+    return this.props.updatedAt;
+  }
 
   public toDTO(): ProductProps {
-    return this.props;
+    return { ...this.props };
   }
 }
