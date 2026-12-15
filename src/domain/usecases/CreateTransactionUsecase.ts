@@ -1,78 +1,40 @@
-import { ProductRepository } from "../../infrastructure/repositories/FirebaseProductRepository";
-import { TransactionRepository } from "../../infrastructure/repositories/FirebaseTransactionRepository";
-import { Transaction } from "../entities/Transaction";
+import type {
+  ITransactionRepository,
+  ProductPriceUpdate,
+} from "../interfaces/TransactionRepositoryInterface";
+import { Transaction, TRANSACTION_TYPES } from "../entities/Transaction";
+import type { CorrectionInput } from "../services/cashClosing";
 
 export class CreateTransactionUsecase {
-  constructor(
-    private readonly transactionRepository: TransactionRepository,
-    private readonly productRepository: ProductRepository
-  ) {}
+  constructor(private readonly transactionRepository: ITransactionRepository) {}
 
-  async execute(transaction: Transaction) {
-    try {
-      const { items, type } = transaction;
+  async execute(
+    transaction: Transaction,
+    priceUpdates: ProductPriceUpdate[] = [],
+    correction?: CorrectionInput
+  ): Promise<string> {
+    if (!TRANSACTION_TYPES.includes(transaction.type)) {
+      throw new Error("Tipo de transação inválido.");
+    }
 
-      const validTypes = [
-        "purchase",
-        "sale",
-        "aporte",
-        "service",
-        "payment",
-        "credit_service",
-        "credit_sale",
-        "adjustment",
-      ];
-      if (!validTypes.includes(type)) {
-        throw new Error(
-          "Invalid transaction type. Must be: purchase, payment, sale, service, aporte, credit_sale, credit_service or adjustment"
-        );
-      }
+    // Acréscimo de fiado: aplicado uma única vez sobre a base
+    // (subtotal − desconto), para venda e serviço fiado novos, com o
+    // percentual vigente no lançamento. A entidade já deriva o total;
+    // esta chamada é a trava explícita e idempotente.
+    if (transaction.isCredit && transaction.markupApplied) {
+      transaction.applyCreditMarkup(transaction.markupPercentage);
+    }
 
-      // Aplica acréscimo de 10% em venda fiado antes de qualquer outra coisa
-      if (type === "credit_sale") {
-        transaction.applyCreditMarkup(10);
-      }
-
-      // Ajustes de estoque não processam itens (já foram processados no AdjustStockUsecase)
-      if (type === "adjustment") {
-        return this.transactionRepository.save(transaction);
-      }
-
-      if (
-        type === "aporte" ||
-        type === "service" ||
-        type === "payment" ||
-        type === "credit_service"
-      ) {
-        return this.transactionRepository.save(transaction);
-      }
-
-      // Venda normal e venda fiado: ambas descontam o estoque
-      if (type === "sale" || type === "credit_sale" || type === "purchase") {
-        for (const item of items) {
-          const product = await this.productRepository.getById(item.productId);
-
-          if (!product) {
-            throw new Error(`Product with ID ${item.productId} not found`);
-          }
-
-          // Para compra aumenta, para venda (normal ou fiado) diminui
-          product.updateStock(
-            item.quantity,
-            type === "purchase" ? "purchase" : "sale"
-          );
-
-          await this.productRepository.update(product);
-        }
-      }
-
-      return this.transactionRepository.save(transaction);
-    } catch (error) {
-      throw new Error(
-        `Error creating transaction: ${
-          error instanceof Error ? error.message : String(error)
-        }`
+    if (transaction.affectsStock) {
+      // Venda, fiado e compra: estoque (e preços da compra) mudam na
+      // mesma transação do Firestore que grava o lançamento.
+      return this.transactionRepository.createWithStock(
+        transaction,
+        priceUpdates,
+        correction
       );
     }
+
+    return this.transactionRepository.save(transaction, correction);
   }
 }

@@ -11,6 +11,12 @@ import { ProductRepository } from "../../infrastructure/repositories/FirebasePro
 import { TransactionRepository } from "../../infrastructure/repositories/FirebaseTransactionRepository";
 import { CustomerRepository } from "../../infrastructure/repositories/FirebaseCustomerRepository";
 import { CategoryRepository } from "../../infrastructure/repositories/FirebaseCategoryRepository";
+import { CreditPaymentRepository } from "../../infrastructure/repositories/FirebaseCreditPaymentRepository";
+import { FiadoChargeRepository } from "../../infrastructure/repositories/FirebaseFiadoChargeRepository";
+import { SettingsRepository } from "../../infrastructure/repositories/FirebaseSettingsRepository";
+import { OrderRepository } from "../../infrastructure/repositories/FirebaseOrderRepository";
+import { CashClosingRepository } from "../../infrastructure/repositories/FirebaseCashClosingRepository";
+import type { CorrectionInput } from "../../domain/services/cashClosing";
 import { Product } from "../../domain/entities/Product";
 import {
   AdjustStockUsecase,
@@ -29,12 +35,18 @@ type ProductContextType = {
   updateProduct: (product: Product) => Promise<void>;
   updateProductPricesOnly: (
     id: string,
-    costPrice: number,
-    salePrice: number
+    costPriceCents: number,
+    salePriceCents: number
   ) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
-  adjustStock: (adjustment: StockAdjustment) => Promise<void>;
-  adjustStockBatch: (adjustments: StockAdjustment[]) => Promise<void>;
+  adjustStock: (
+    adjustment: StockAdjustment,
+    correction?: CorrectionInput
+  ) => Promise<void>;
+  adjustStockBatch: (
+    adjustments: StockAdjustment[],
+    correction?: CorrectionInput
+  ) => Promise<void>;
   resetSystem: (resetType: ResetType) => Promise<void>;
 };
 
@@ -65,7 +77,12 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({
         productRepository,
         transactionRepository,
         customerRepository,
-        categoryRepository
+        categoryRepository,
+        new CreditPaymentRepository(getUid),
+        new FiadoChargeRepository(getUid),
+        new SettingsRepository(getUid),
+        new OrderRepository(getUid),
+        new CashClosingRepository(getUid)
       ),
     };
   }, [uid]);
@@ -97,8 +114,8 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const updateProductPricesOnly = useCallback(
-    async (id: string, costPrice: number, salePrice: number) => {
-      await deps.productService.updatePricesOnly(id, costPrice, salePrice);
+    async (id: string, costPriceCents: number, salePriceCents: number) => {
+      await deps.productService.updatePricesOnly(id, costPriceCents, salePriceCents);
     },
     [deps]
   );
@@ -112,16 +129,16 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const adjustStock = useCallback(
-    async (adjustment: StockAdjustment) => {
-      await deps.adjustStockUsecase.execute(adjustment);
+    async (adjustment: StockAdjustment, correction?: CorrectionInput) => {
+      await deps.adjustStockUsecase.execute(adjustment, correction);
       await fetchProducts();
     },
     [deps, fetchProducts]
   );
 
   const adjustStockBatch = useCallback(
-    async (adjustments: StockAdjustment[]) => {
-      await deps.adjustStockUsecase.executeBatch(adjustments);
+    async (adjustments: StockAdjustment[], correction?: CorrectionInput) => {
+      await deps.adjustStockUsecase.executeBatch(adjustments, correction);
       await fetchProducts();
     },
     [deps, fetchProducts]

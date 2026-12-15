@@ -1,9 +1,26 @@
 // src/presenters/components/sections/transaction/TransactionDetails/index.tsx
 import React, { useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
-import { Transaction } from "../../../../../domain/entities/Transaction";
+import {
+  Transaction,
+  PAYMENT_METHOD_LABELS,
+} from "../../../../../domain/entities/Transaction";
+import { formatCivilDate } from "../../../../../domain/civilDate";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { useTransaction } from "../../../../contexts/TransactionContext";
+import { useClosing } from "../../../../contexts/ClosingContext";
+import {
+  CorrectionReasonModal,
+  type CorrectionModalRequest,
+} from "../../closing/CorrectionReason";
+import { useCustomer } from "../../../../contexts/CustomerContext";
+import { useSettings } from "../../../../contexts/SettingsContext";
+import {
+  buildReceiptText,
+  saleReceiptData,
+} from "../../../../../domain/services/receipt";
+import { buildWhatsAppUrl, normalizeBrazilianPhone } from "../../../../../domain/services/whatsapp";
+import { shareReceiptImage } from "../../../../../infrastructure/receipt/receiptImage";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./transactionDetails.module.css";
 import { IoClose } from "react-icons/io5";
@@ -33,22 +50,32 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
   handleActiveView,
   onClose,
 }) => {
-  const { deleteTransaction, updateTransaction } = useTransaction();
+  const { deleteTransaction } = useTransaction();
+  const { isLocked, fetchClosings } = useClosing();
+  const { customers } = useCustomer();
+  const { settings } = useSettings();
   const [loading, setLoading] = useState(false);
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [correctionModal, setCorrectionModal] =
+    useState<CorrectionModalRequest | null>(null);
   const cfg = getTypeConfig(transaction.type);
 
-  const fmtDate = (d?: Date) =>
-    d
-      ? new Date(d).toLocaleDateString("pt-BR", {
-          day: "2-digit",
-          month: "2-digit",
-          year: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      : "—";
+  const fmtDate = (civil?: string) => formatCivilDate(civil);
 
   const handleDelete = async () => {
+    if (isLocked(transaction.dateCivil)) {
+      setCorrectionModal({
+        title: "Excluir lançamento de dia fechado",
+        description: `O dia ${formatCivilDate(transaction.dateCivil)} está fechado. Excluir esta transação é uma correção: ela fica registrada no fechamento e os totais são recalculados.`,
+        confirmLabel: "Excluir com correção",
+        onConfirm: async (reason) => {
+          await deleteTransaction(transaction, { reason });
+          await fetchClosings();
+          onClose();
+        },
+      });
+      return;
+    }
     if (
       !confirm(
         "Tem certeza que deseja excluir esta transação? Esta ação não pode ser desfeita."
@@ -66,24 +93,28 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
     }
   };
 
-  const handleMarkPaid = async () => {
-    if (!confirm(`Confirmar recebimento de ${transaction.customerName}?`))
-      return;
-    setLoading(true);
+  const handleReceiptImage = async () => {
+    setReceiptBusy(true);
     try {
-      transaction.markAsPaid();
-      await updateTransaction(transaction);
-      onClose();
+      await shareReceiptImage(saleReceiptData(transaction, settings.shopName));
     } catch (e) {
       alert(`Erro: ${errorMessage(e)}`);
     } finally {
-      setLoading(false);
+      setReceiptBusy(false);
     }
   };
 
-  const isPending =
-    (transaction.type === "credit_sale" && !transaction.isPaid) ||
-    (transaction.type === "credit_service" && !transaction.isPaid);
+  const isPending = transaction.isCredit && transaction.remainingCents > 0;
+  const showReceipt =
+    (transaction.type === "sale" || transaction.type === "service") ||
+    (transaction.isCredit && transaction.paidAmountCents > 0);
+  const customerPhone = normalizeBrazilianPhone(
+    customers.find(
+      (c) =>
+        (transaction.customerId && c.id === transaction.customerId) ||
+        c.name === transaction.customerName
+    )?.phone
+  );
 
   return (
     <div
@@ -106,7 +137,11 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
                   isPending ? styles.statusPending : styles.statusPaid
                 }`}
               >
-                {isPending ? "⏳ Pendente" : "✓ Pago"}
+                {isPending
+                  ? transaction.paidAmountCents > 0
+                    ? "⏳ Parcial"
+                    : "⏳ Pendente"
+                  : "✓ Pago"}
               </span>
             )}
           </div>
@@ -126,11 +161,17 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
               isPending ? styles.amountPending : ""
             }`}
           >
-            {formatCurrency(transaction.value)}
+            {formatCurrency(transaction.valueCents)}
           </div>
-          {(transaction.discount ?? 0) > 0 && (
+          {(transaction.discountCents ?? 0) > 0 && (
             <div className={styles.amountDiscount}>
-              Desconto de {formatCurrency(transaction.discount || 0)} aplicado
+              Desconto de {formatCurrency(transaction.discountCents || 0)} aplicado
+            </div>
+          )}
+          {transaction.isCredit && transaction.markupCents > 0 && (
+            <div className={styles.amountDiscount}>
+              Base {formatCurrency(transaction.baseValueCents)} + acréscimo de fiado{" "}
+              {formatCurrency(transaction.markupCents)}
             </div>
           )}
         </div>
@@ -156,19 +197,63 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
           <div className={styles.rows}>
             <div className={styles.row}>
               <span className={styles.rowKey}>Data</span>
-              <span className={styles.rowVal}>{fmtDate(transaction.date)}</span>
+              <span className={styles.rowVal}>{fmtDate(transaction.dateCivil)}</span>
             </div>
+            <div className={styles.row}>
+              <span className={styles.rowKey}>Forma de pagamento</span>
+              <span className={styles.rowVal}>
+                {PAYMENT_METHOD_LABELS[transaction.paymentMethod]}
+              </span>
+            </div>
+            {transaction.serviceCostCents !== undefined && (
+              <div className={styles.row}>
+                <span className={styles.rowKey}>Custo do serviço</span>
+                <span className={styles.rowVal}>
+                  {formatCurrency(transaction.serviceCostCents)}
+                </span>
+              </div>
+            )}
             {transaction.description && (
               <div className={styles.row}>
                 <span className={styles.rowKey}>Descrição</span>
                 <span className={styles.rowVal}>{transaction.description}</span>
               </div>
             )}
-            {transaction.isPaid && transaction.paidAt && (
+            {transaction.isCredit && (
+              <>
+                <div className={styles.row}>
+                  <span className={styles.rowKey}>Vencimento</span>
+                  <span className={styles.rowVal}>
+                    {fmtDate(transaction.dueDateCivil)}
+                  </span>
+                </div>
+                <div className={styles.row}>
+                  <span className={styles.rowKey}>Já recebido</span>
+                  <span className={styles.rowVal}>
+                    {formatCurrency(transaction.paidAmountCents)}
+                  </span>
+                </div>
+                <div className={styles.row}>
+                  <span className={styles.rowKey}>Restante</span>
+                  <span className={styles.rowVal}>
+                    {formatCurrency(transaction.remainingCents)}
+                  </span>
+                </div>
+                {transaction.lastPaymentAtCivil && (
+                  <div className={styles.row}>
+                    <span className={styles.rowKey}>Último pagamento</span>
+                    <span className={styles.rowVal}>
+                      {fmtDate(transaction.lastPaymentAtCivil)}
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+            {transaction.isPaid && transaction.paidAtCivil && (
               <div className={styles.row}>
                 <span className={styles.rowKey}>Pago em</span>
                 <span className={styles.rowVal}>
-                  {fmtDate(transaction.paidAt)}
+                  {fmtDate(transaction.paidAtCivil)}
                 </span>
               </div>
             )}
@@ -189,7 +274,7 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
                       <span className={styles.itemQty}>× {item.quantity}</span>
                     </div>
                     <span className={styles.itemTotal}>
-                      {formatCurrency(item.unitPrice * item.quantity)}
+                      {formatCurrency(item.unitPriceCents * item.quantity)}
                     </span>
                   </div>
                 ))}
@@ -203,11 +288,37 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
           {isPending && (
             <button
               className={styles.btnPay}
-              onClick={handleMarkPaid}
-              disabled={loading}
+              onClick={() => {
+                onClose();
+                handleActiveView("credit-sales");
+              }}
             >
-              ✓ Confirmar recebimento
+              Registrar pagamento nos Fiados
             </button>
+          )}
+          {showReceipt && (
+            <>
+              <button
+                className={styles.btnEdit}
+                onClick={handleReceiptImage}
+                disabled={receiptBusy}
+              >
+                {receiptBusy ? "Gerando recibo…" : "Recibo em imagem"}
+              </button>
+              {customerPhone && (
+                <a
+                  className={styles.btnEdit}
+                  href={buildWhatsAppUrl(
+                    customerPhone,
+                    buildReceiptText(saleReceiptData(transaction, settings.shopName))
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Recibo no WhatsApp
+                </a>
+              )}
+            </>
           )}
           <button
             className={styles.btnEdit}
@@ -227,6 +338,12 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
           </button>
         </div>
       </div>
+      {correctionModal && (
+        <CorrectionReasonModal
+          request={correctionModal}
+          onClose={() => setCorrectionModal(null)}
+        />
+      )}
     </div>
   );
 };

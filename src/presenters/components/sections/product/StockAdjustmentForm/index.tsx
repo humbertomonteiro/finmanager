@@ -2,6 +2,9 @@
 import React, { useState, useMemo } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useProduct } from "../../../../contexts/ProductContext";
+import { useClosing } from "../../../../contexts/ClosingContext";
+import { CorrectionReasonField } from "../../closing/CorrectionReason";
+import { todayCivilDate } from "../../../../../domain/civilDate";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import styles from "./stockAdjustmentForm.module.css";
 
@@ -10,11 +13,17 @@ interface Props {
 }
 
 export const StockAdjustmentForm: React.FC<Props> = () => {
-  const { products, updateProduct } = useProduct();
+  const { products, adjustStock } = useProduct();
+  const { isLocked, lockingClosing, fetchClosings } = useClosing();
   const [search, setSearch] = useState("");
   const [adjustments, setAdjustments] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [saved, setSaved] = useState<Record<string, boolean>>({});
+  const [correctionReason, setCorrectionReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const today = todayCivilDate();
+  const todayLocked = isLocked(today);
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase();
@@ -29,19 +38,30 @@ export const StockAdjustmentForm: React.FC<Props> = () => {
   const handleSave = async (id: string) => {
     const newStock = parseInt(adjustments[id] ?? "");
     if (isNaN(newStock) || newStock < 0) {
-      alert("Estoque deve ser um número inteiro ≥ 0.");
+      setError("Estoque deve ser um número inteiro ≥ 0.");
+      return;
+    }
+    if (todayLocked && correctionReason.trim().length < 3) {
+      setError(
+        "Hoje está fechado: escreva o motivo da correção para ajustar o estoque."
+      );
       return;
     }
     setSaving(id);
+    setError(null);
     try {
-      const prod = products.find((p) => p.id === id);
-      if (!prod) return;
-      prod.setStock(newStock);
-      await updateProduct(prod);
+      // O ajuste grava o registro do ajuste junto do estoque (antes a
+      // tela alterava o produto direto, sem registro). Em dia fechado,
+      // entra como correção com motivo.
+      await adjustStock(
+        { productId: id, newStock },
+        todayLocked ? { reason: correctionReason.trim() } : undefined
+      );
+      if (todayLocked) await fetchClosings();
       setSaved((prev) => ({ ...prev, [id]: true }));
       setTimeout(() => setSaved((prev) => ({ ...prev, [id]: false })), 2000);
     } catch (err) {
-      alert(`Erro: ${errorMessage(err)}`);
+      setError(`Erro: ${errorMessage(err)}`);
     } finally {
       setSaving(null);
     }
@@ -77,6 +97,33 @@ export const StockAdjustmentForm: React.FC<Props> = () => {
           </div>
         </div>
       </div>
+
+      {error && (
+        <p
+          style={{
+            fontSize: 14,
+            color: "var(--red)",
+            background: "var(--red-subtle)",
+            border: "1px solid var(--red-border)",
+            borderRadius: "var(--r-md)",
+            padding: "10px 12px",
+            margin: 0,
+          }}
+          role="alert"
+        >
+          {error}
+        </p>
+      )}
+
+      {todayLocked && (
+        <CorrectionReasonField
+          lockedDateCivil={today}
+          closingDateCivil={lockingClosing(today)?.dateCivil}
+          value={correctionReason}
+          onChange={setCorrectionReason}
+          id="stock-correction-reason"
+        />
+      )}
 
       {/* Search */}
       <div className={styles.searchBar}>
@@ -139,7 +186,7 @@ export const StockAdjustmentForm: React.FC<Props> = () => {
 
                 {/* Price */}
                 <div className={styles.prodPrice}>
-                  {formatCurrency(p.salePrice)}
+                  {formatCurrency(p.salePriceCents)}
                 </div>
 
                 {/* Adjust control */}

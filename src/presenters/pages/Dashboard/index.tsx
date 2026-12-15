@@ -10,6 +10,8 @@ import { CreateTransactionForm } from "../../components/sections/transaction/Cre
 import { CreateProductForm } from "../../components/sections/product/CreateProductForm";
 import { StockAdjustmentForm } from "../../components/sections/product/StockAdjustmentForm";
 import { CreditSalesList } from "../../components/sections/transaction/CreditSalesList";
+import { OrdersList } from "../../components/sections/order/OrdersList";
+import { CashClosingList } from "../../components/sections/closing/CashClosingList";
 import { SystemResetSettings } from "../../components/sections/product/SystemResetSettings";
 import { CustomersList } from "../../components/sections/customer/CustomersList";
 import { CustomerMigration } from "../../components/sections/customer/CustomerMigration";
@@ -21,6 +23,7 @@ export type EditingData = Product | Transaction | null;
 
 import { MdDashboard, MdSettings } from "react-icons/md";
 import { FaBox, FaBoxes, FaUsers } from "react-icons/fa";
+import { FaClipboardList, FaCashRegister } from "react-icons/fa";
 import { GrTransaction } from "react-icons/gr";
 import { FaPlus, FaUserGroup } from "react-icons/fa6";
 
@@ -33,8 +36,16 @@ export type ActiveViewProps =
   | "adjust-stock"
   | "credit-sales"
   | "credit-customers"
+  | "orders"
+  | "cash-closing"
   | "customer-migration"
   | "system-settings";
+
+/** Correção de dia fechado em andamento (motivo + data pré-selecionada). */
+export interface CorrectionContext {
+  reason: string;
+  presetDate?: string;
+}
 
 const Dashboard: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -44,6 +55,8 @@ const Dashboard: React.FC = () => {
   const [panelType, setPanelType] = useState<"transaction" | "product" | null>(
     null
   );
+  const [correctionContext, setCorrectionContext] =
+    useState<CorrectionContext | null>(null);
 
   const handleActiveView = useCallback((view: ActiveViewProps, data?: EditingData) => {
     setActiveView(view);
@@ -66,15 +79,30 @@ const Dashboard: React.FC = () => {
     setPanelOpen(false);
     setPanelType(null);
     setDataEditing(null);
+    const wasCorrection = correctionContext !== null;
+    setCorrectionContext(null);
     // Retorna ao view anterior relevante
     setActiveView((prev) =>
-      prev === "new-transaction"
-        ? "transactions"
-        : prev === "new-product"
-        ? "products"
-        : prev
+      wasCorrection
+        ? "cash-closing"
+        : prev === "new-transaction"
+          ? "transactions"
+          : prev === "new-product"
+            ? "products"
+            : prev
     );
-  }, []);
+  }, [correctionContext]);
+
+  const openCorrectionTransaction = useCallback(
+    (data: EditingData, correction: CorrectionContext) => {
+      setCorrectionContext(correction);
+      setDataEditing(data);
+      setActiveView("new-transaction");
+      setPanelType("transaction");
+      setPanelOpen(true);
+    },
+    []
+  );
 
   const sidebarItems = [
     {
@@ -139,6 +167,28 @@ const Dashboard: React.FC = () => {
       },
     },
     {
+      id: "orders",
+      label: "Pedidos da Gráfica",
+      icon: <FaClipboardList />,
+      group: "Gráfica",
+      onClick: () => {
+        setActiveView("orders");
+        setIsSidebarOpen(false);
+      },
+      showBadge: true,
+    },
+    {
+      id: "cash-closing",
+      label: "Fechamento de Caixa",
+      icon: <FaCashRegister />,
+      group: "Finanças",
+      onClick: () => {
+        setActiveView("cash-closing");
+        setIsSidebarOpen(false);
+      },
+      showBadge: true,
+    },
+    {
       id: "customer-migration",
       label: "Migrar Fiados",
       icon: <MdSettings />,
@@ -178,6 +228,19 @@ const Dashboard: React.FC = () => {
         return <CreditSalesList />;
       case "credit-customers":
         return <CustomersList />;
+      case "orders":
+        return <OrdersList />;
+      case "cash-closing":
+        return (
+          <CashClosingList
+            onEditTransaction={(transaction, reason) =>
+              openCorrectionTransaction(transaction, { reason })
+            }
+            onNewCorrection={(dateCivil, reason) =>
+              openCorrectionTransaction(null, { reason, presetDate: dateCivil })
+            }
+          />
+        );
       case "customer-migration":
         return <CustomerMigration />;
       case "system-settings":
@@ -230,6 +293,8 @@ const Dashboard: React.FC = () => {
             {panelType === "transaction" && (
               <CreateTransactionForm
                 transaction={dataEditing instanceof Transaction ? dataEditing : undefined}
+                presetDate={correctionContext?.presetDate}
+                correctionReason={correctionContext?.reason}
                 handleActiveView={(v) => {
                   closePanel();
                   setActiveView(v);

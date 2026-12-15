@@ -38,11 +38,184 @@ service cloud.firestore {
       return value is string || value is timestamp;
     }
 
+    function civilDate(value) {
+      // Data civil no formato AAAA-MM-DD (entrega e pagamento de pedido).
+      return value is string
+        && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function optCents(data, field) {
+      return !(field in data) || data[field] == null
+        || (data[field] is int && data[field] >= 0 && data[field] < 10000000000);
+    }
+
+    // ── Trava do fechamento de caixa ────────────────────────────────────
+    // cashClosingLocks/{uid} guarda `lockedThrough` (último dia fechado)
+    // e `lastCorrectionId`. Escrita datada em dia fechado só passa como
+    // correção: documento de correção criado no mesmo lote/transação,
+    // mirando o documento alterado, com o fechamento atualizado e a
+    // trava apontando para a correção. `getAfter()` enxerga o lote
+    // inteiro, então o conjunto é conferido de uma vez.
+    function lockPath() {
+      return /databases/$(database)/documents/cashClosingLocks/$(request.auth.uid);
+    }
+
+    function closingPath(date) {
+      return /databases/$(database)/documents/cashClosings/$(request.auth.uid + '__' + date);
+    }
+
+    function correctionPath(cid) {
+      // ID vazio viraria caminho inválido (erro de avaliação): aponta
+      // para um documento que não existe.
+      return /databases/$(database)/documents/cashClosingCorrections/$(cid == '' ? 'sem-correcao' : cid);
+    }
+
+    function creditPaymentPath(pid) {
+      return /databases/$(database)/documents/creditPayments/$(pid == '' ? 'sem-pagamento' : pid);
+    }
+
+    function orderPaymentPath(pid) {
+      return /databases/$(database)/documents/orderPayments/$(pid == '' ? 'sem-pagamento' : pid);
+    }
+
+    function hasLock() {
+      return signedIn() && exists(lockPath());
+    }
+
+    function isLockedDate(date) {
+      return hasLock() && civilDate(date)
+        && date <= get(lockPath()).data.lockedThrough;
+    }
+
+    function correctionCovers(cid, targetId) {
+      return cid is string && cid.size() > 0
+        && existsAfter(correctionPath(cid))
+        && correctionCoversInner(cid, targetId);
+    }
+
+    function correctionCoversInner(cid, targetId) {
+      let correction = getAfter(correctionPath(cid)).data;
+      return correction.userId == request.auth.uid
+        && correction.targetIds.hasAny([targetId])
+        && existsAfter(closingPath(correction.closingDate))
+        && getAfter(closingPath(correction.closingDate)).data.lastCorrectionId == cid;
+    }
+
+    function correctionCoversClosing(cid, closingId) {
+      return cid is string && cid.size() > 0
+        && existsAfter(correctionPath(cid))
+        && correctionCoversClosingInner(cid, closingId);
+    }
+
+    function correctionCoversClosingInner(cid, closingId) {
+      let correction = getAfter(correctionPath(cid)).data;
+      return correction.userId == request.auth.uid
+        && correction.affectedClosingIds.hasAny([closingId]);
+    }
+
+    function correctionDeleteCovers(targetId) {
+      // Exclusão não carrega marcador: a trava passa a apontar para a
+      // correção nova neste lote, e a correção mira o documento excluído.
+      return hasLock()
+        && existsAfter(lockPath())
+        && getAfter(lockPath()).data.get('lastCorrectionId', '')
+            != get(lockPath()).data.get('lastCorrectionId', '')
+        && correctionCovers(
+            getAfter(lockPath()).data.lastCorrectionId, targetId);
+    }
+
+    function allocationPaymentMatches(pid, pdate, docId) {
+      let payment = getAfter(creditPaymentPath(pid)).data;
+      return payment.date == pdate
+        && payment.get('allocationTransactionIds', []).hasAny([docId])
+        && request.resource.data.get('paidAmountCents', 0)
+            <= resource.data.get('paidAmountCents', 0) + payment.amountCents
+        && (request.resource.data.get('lastPaymentAt', '') == pdate
+            || request.resource.data.get('lastPaymentAt', '') == ''
+            || request.resource.data.get('lastPaymentAt', '')
+                == resource.data.get('lastPaymentAt', ''));
+    }
+
+    function cashMovementOnlyTransaction(docId) {
+      // Dinheiro que se move num dia aberto sobre uma venda de dia
+      // fechado, sem mudar a venda: pagamento de fiado recebido ou
+      // desfeito (documento de pagamento no mesmo lote), ou "receber"
+      // direto quitando a venda. Os campos de dinheiro da venda não
+      // mudam (podem só aparecer, em documento antigo sem o campo);
+      // só a baixa (recebido, quitado, último pagamento) anda.
+      let pid = request.resource.data.get('cashMovementPaymentId', '');
+      let pdate = request.resource.data.get('cashMovementDate', '');
+      let before = resource.data;
+      let after = request.resource.data;
+      return civilDate(pdate)
+        && !isLockedDate(pdate)
+        && after.date == before.date
+        && after.type == before.type
+        && after.valueCents == before.valueCents
+        && (!('baseValueCents' in before) || after.get('baseValueCents', null) == before.baseValueCents)
+        && (!('discountCents' in before) || after.get('discountCents', null) == before.discountCents)
+        && (!('markupCents' in before) || after.get('markupCents', null) == before.markupCents)
+        && (!('markupApplied' in before) || after.get('markupApplied', null) == before.markupApplied)
+        && (!('markupPercentage' in before) || after.get('markupPercentage', null) == before.markupPercentage)
+        && (!('serviceCostCents' in before) || after.get('serviceCostCents', null) == before.serviceCostCents)
+        && (!('items' in before) || after.get('items', null) == before.items)
+        && (!('dueDate' in before) || after.get('dueDate', null) == before.dueDate)
+        && ((pid is string && pid.size() > 0 && pid != docId
+              && existsAfter(creditPaymentPath(pid))
+              && allocationPaymentMatches(pid, pdate, docId))
+            || (pid == docId
+              && after.get('isPaid', false) == true
+              && after.get('paidAmountCents', -1) == after.valueCents));
+    }
+
+
+    function orderPaymentMatches(pid, pdate, docId) {
+      let payment = getAfter(orderPaymentPath(pid)).data;
+      return payment.date == pdate && payment.orderId == docId;
+    }
+
+    function allocationOnlyOrder(docId) {
+      let pid = request.resource.data.get('cashMovementPaymentId', '');
+      let pdate = request.resource.data.get('cashMovementDate', '');
+      return pid is string && pid.size() > 0
+        && civilDate(pdate)
+        && !isLockedDate(pdate)
+        && existsAfter(orderPaymentPath(pid))
+        && orderPaymentMatches(pid, pdate, docId)
+        && request.resource.data.get('deliveredAt', null) == resource.data.get('deliveredAt', null)
+        && request.resource.data.get('cancelledAt', null) == resource.data.get('cancelledAt', null)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'paidAmountCents', 'paymentIds', 'lastPaymentAt', 'status',
+          'cashMovementDate', 'cashMovementPaymentId', 'updatedAt'
+        ]);
+    }
+
+    function orderTerminalUnlocked(data) {
+      return (!('deliveredAt' in data) || data.deliveredAt == null
+            || !isLockedDate(data.deliveredAt))
+        && (!('cancelledAt' in data) || data.cancelledAt == null
+            || !isLockedDate(data.cancelledAt));
+    }
+
+    function validLockMeta(data) {
+      return optShortString(data, 'cashClosingCorrectionId', 200)
+        && optShortString(data, 'cashMovementPaymentId', 200)
+        && (!('cashMovementDate' in data) || data.cashMovementDate == null
+            || civilDate(data.cashMovementDate));
+    }
+
     function validProduct(data) {
+      // Dinheiro em centavos inteiros (formato atual); o formato legado em
+      // reais continua aceito durante a transição, até a migração rodar.
       return shortString(data.name, 200)
         && data.name.size() >= 2
-        && data.costPrice is number && data.costPrice >= 0
-        && data.salePrice is number && data.salePrice >= 0
+        && (
+          (data.costPriceCents is int && data.costPriceCents >= 0
+            && data.salePriceCents is int && data.salePriceCents >= 0)
+          || (data.costPrice is number && data.costPrice >= 0
+            && data.salePrice is number && data.salePrice >= 0)
+        )
+        && optCents(data, 'lastSalePriceCents')
         && (!('stock' in data) || (data.stock is int && data.stock >= 0))
         && optShortString(data, 'supplier', 200)
         && optShortString(data, 'description', 1000);
@@ -60,9 +233,34 @@ service cloud.firestore {
           'sale', 'purchase', 'aporte', 'service', 'payment',
           'credit_sale', 'credit_service', 'adjustment'
         ]
-        && data.value is number
-        && (data.type == 'adjustment' || data.value > 0)
-        && data.value < 100000000
+        && (
+          // Formato atual: centavos inteiros.
+          (data.valueCents is int
+            && (data.type == 'adjustment' ? data.valueCents >= 0 : data.valueCents > 0)
+            && data.valueCents < 10000000000)
+          // Formato legado (reais), aceito só durante a transição.
+          || (data.value is number
+            && (data.type == 'adjustment' || data.value > 0)
+            && data.value < 100000000)
+        )
+        && optCents(data, 'baseValueCents')
+        && optCents(data, 'discountCents')
+        && optCents(data, 'markupCents')
+        && optCents(data, 'serviceCostCents')
+        && optCents(data, 'paidAmountCents')
+        && (!('markupPercentage' in data) || data.markupPercentage == null
+            || (data.markupPercentage is number
+                && data.markupPercentage >= 0 && data.markupPercentage <= 100))
+        && (!('creditPaymentIds' in data) || data.creditPaymentIds == null
+            || (data.creditPaymentIds is list && data.creditPaymentIds.size() <= 500))
+        && (!('dueDate' in data) || data.dueDate == null || dateLike(data.dueDate))
+        && (!('lastPaymentAt' in data) || data.lastPaymentAt == null
+            || dateLike(data.lastPaymentAt))
+        && (!('paymentMethod' in data) || data.paymentMethod in [
+            'pix', 'dinheiro', 'cartao', 'fiado', 'outro', 'nao_informado'
+          ])
+        && (!('isPaid' in data) || data.isPaid is bool)
+        && (!('markupApplied' in data) || data.markupApplied is bool)
         && optShortString(data, 'description', 1000)
         && optShortString(data, 'customerName', 200)
         && optShortString(data, 'customerId', 200)
@@ -70,11 +268,190 @@ service cloud.firestore {
             || (data.discount is number && data.discount >= 0))
         && (!('items' in data) || data.items == null
             || (data.items is list && data.items.size() <= 200))
-        && (!('date' in data) || dateLike(data.date));
+        && (!('date' in data) || dateLike(data.date))
+        && (!('paidAt' in data) || data.paidAt == null || dateLike(data.paidAt))
+        && validLockMeta(data);
     }
 
     function validCategory(data) {
       return shortString(data.name, 200) && data.name.size() >= 1;
+    }
+
+    function validCreditPayment(data) {
+      // Pagamento de fiado: valor positivo em centavos, alocações por
+      // venda (snapshots) e status ativo/desfeito.
+      return shortString(data.customerName, 200)
+        && data.customerName.size() >= 1
+        && data.amountCents is int
+        && data.amountCents > 0
+        && data.amountCents < 10000000000
+        && optCents(data, 'remainingAfterCents')
+        && civilDate(data.date)
+        && data.paymentMethod in ['pix', 'dinheiro', 'cartao', 'outro']
+        && data.allocations is list
+        && data.allocations.size() >= 1
+        && data.allocations.size() <= 200
+        && (!('allocationTransactionIds' in data)
+            || data.allocationTransactionIds == null
+            || (data.allocationTransactionIds is list
+                && data.allocationTransactionIds.size() <= 200))
+        && data.status in ['active', 'reversed']
+        && optShortString(data, 'customerId', 200)
+        && (!('createdAt' in data) || dateLike(data.createdAt))
+        && (!('updatedAt' in data) || dateLike(data.updatedAt))
+        && (!('reversedAt' in data) || data.reversedAt == null
+            || dateLike(data.reversedAt))
+        && validLockMeta(data);
+    }
+
+    function validFiadoCharge(data) {
+      // Registro de cobrança enviada pelo WhatsApp.
+      return shortString(data.customerName, 200)
+        && data.customerName.size() >= 1
+        && dateLike(data.sentAt)
+        && data.templateKind in ['gentle', 'overdue']
+        && data.totalCents is int
+        && data.totalCents >= 0
+        && data.totalCents < 10000000000
+        && optShortString(data, 'customerId', 200)
+        && optShortString(data, 'phone', 20)
+        && (!('dueDate' in data) || data.dueDate == null || dateLike(data.dueDate));
+    }
+
+    function validShopSettings(data) {
+      // Configurações da loja (Pix, acréscimo, mensagens) em settings/{uid}.
+      return optShortString(data, 'shopName', 120)
+        && optShortString(data, 'pixKey', 200)
+        && data.creditMarkupPercentage is number
+        && data.creditMarkupPercentage >= 0
+        && data.creditMarkupPercentage <= 100
+        && shortString(data.gentleTemplate, 2000)
+        && data.gentleTemplate.size() >= 1
+        && shortString(data.overdueTemplate, 2000)
+        && data.overdueTemplate.size() >= 1
+        && (!('orderReadyTemplate' in data) || data.orderReadyTemplate == null
+            || (shortString(data.orderReadyTemplate, 2000)
+                && data.orderReadyTemplate.size() >= 1))
+        && (!('updatedAt' in data) || dateLike(data.updatedAt));
+    }
+
+    function validOrder(data) {
+      // Pedido da gráfica: total e recebido em centavos, recebido nunca
+      // acima do total, status conhecido e datas civis válidas.
+      return shortString(data.customerName, 200)
+        && data.customerName.size() >= 1
+        && shortString(data.title, 200)
+        && data.title.size() >= 1
+        && data.totalCents is int
+        && data.totalCents > 0
+        && data.totalCents < 10000000000
+        && optCents(data, 'costCents')
+        && data.paidAmountCents is int
+        && data.paidAmountCents >= 0
+        && data.paidAmountCents <= data.totalCents
+        && data.status in [
+          'novo', 'aguardando_sinal', 'em_producao',
+          'pronto', 'entregue', 'cancelado'
+        ]
+        && civilDate(data.deliveryDate)
+        && (!('items' in data) || data.items == null
+            || (data.items is list && data.items.size() <= 100))
+        && (!('paymentIds' in data) || data.paymentIds == null
+            || (data.paymentIds is list && data.paymentIds.size() <= 500))
+        && optShortString(data, 'customerId', 200)
+        && optShortString(data, 'notes', 1000)
+        && (!('lastPaymentAt' in data) || data.lastPaymentAt == null
+            || dateLike(data.lastPaymentAt))
+        && (!('deliveredAt' in data) || data.deliveredAt == null
+            || dateLike(data.deliveredAt))
+        && (!('cancelledAt' in data) || data.cancelledAt == null
+            || dateLike(data.cancelledAt))
+        && (!('lastReadyNoticeAt' in data) || data.lastReadyNoticeAt == null
+            || dateLike(data.lastReadyNoticeAt))
+        && (!('createdAt' in data) || dateLike(data.createdAt))
+        && (!('updatedAt' in data) || dateLike(data.updatedAt))
+        && validLockMeta(data);
+    }
+
+    function validOrderPayment(data) {
+      // Pagamento de pedido (sinal ou saldo): valor positivo em
+      // centavos, forma de recebimento válida e status ativo/desfeito.
+      return shortString(data.orderId, 200)
+        && data.orderId.size() >= 1
+        && shortString(data.customerName, 200)
+        && data.customerName.size() >= 1
+        && shortString(data.orderTitle, 200)
+        && data.orderTitle.size() >= 1
+        && data.amountCents is int
+        && data.amountCents > 0
+        && data.amountCents < 10000000000
+        && optCents(data, 'remainingAfterCents')
+        && civilDate(data.date)
+        && data.paymentMethod in ['pix', 'dinheiro', 'cartao', 'outro']
+        && data.status in ['active', 'reversed']
+        && (!('isDeposit' in data) || data.isDeposit is bool)
+        && optShortString(data, 'customerId', 200)
+        && (!('createdAt' in data) || dateLike(data.createdAt))
+        && (!('updatedAt' in data) || dateLike(data.updatedAt))
+        && (!('reversedAt' in data) || data.reversedAt == null
+            || dateLike(data.reversedAt))
+        && validLockMeta(data);
+    }
+
+    function validClosing(data) {
+      // Fechamento de um dia: a aritmética contado − esperado =
+      // diferença é conferida aqui; diferença sem observação não passa.
+      return civilDate(data.date)
+        && data.countedCashCents is int
+        && data.countedCashCents >= 0
+        && data.countedCashCents < 10000000000
+        && data.expectedCashCents is int
+        && data.differenceCents is int
+        && data.differenceCents == data.countedCashCents - data.expectedCashCents
+        && data.totals is map
+        && data.totals.expectedCashCents == data.expectedCashCents
+        && data.totals.netCents is int
+        && (data.differenceCents == 0
+            || data.corrections.size() > 0
+            || (data.get('note', '') is string
+                && data.get('note', '').size() >= 3))
+        && optShortString(data, 'note', 1000)
+        && shortString(data.closedAt, 40)
+        && data.corrected is bool
+        && data.correctionIds is list
+        && data.correctionIds.size() <= 1000
+        && data.corrections is list
+        && data.corrections.size() == data.correctionIds.size()
+        && data.corrected == (data.corrections.size() > 0)
+        && optShortString(data, 'lastCorrectionId', 200)
+        && (!('createdAt' in data) || dateLike(data.createdAt))
+        && (!('updatedAt' in data) || dateLike(data.updatedAt));
+    }
+
+    function validLock(data) {
+      return civilDate(data.lockedThrough)
+        && optShortString(data, 'lastCorrectionId', 200)
+        && (!('updatedAt' in data) || dateLike(data.updatedAt));
+    }
+
+    function validCorrection(data) {
+      return civilDate(data.closingDate)
+        && shortString(data.reason, 1000)
+        && data.reason.size() >= 3
+        && shortString(data.action, 100)
+        && shortString(data.summary, 500)
+        && data.targetIds is list
+        && data.targetIds.size() >= 1
+        && data.targetIds.size() <= 100
+        && data.affectedClosingIds is list
+        && data.affectedClosingIds.size() >= 1
+        && data.affectedClosingIds.size() <= 100
+        && data.affectedDates is list
+        && data.affectedDates.size() >= 1
+        && data.affectedDates.size() <= 100
+        && data.changes is list
+        && data.changes.size() <= 50
+        && dateLike(data.createdAt);
     }
 
     match /products/{docId} {
@@ -93,9 +470,19 @@ service cloud.firestore {
 
     match /transactions/{docId} {
       allow get, list: if isOwnerData(resource.data);
-      allow create: if validNewOwner() && validTransaction(request.resource.data);
-      allow update: if ownerUpdate() && validTransaction(request.resource.data);
-      allow delete: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validTransaction(request.resource.data)
+        && (!isLockedDate(request.resource.data.get('date', ''))
+            || correctionCovers(
+                request.resource.data.get('cashClosingCorrectionId', ''), docId));
+      allow update: if ownerUpdate() && validTransaction(request.resource.data)
+        && ((!isLockedDate(resource.data.get('date', ''))
+              && !isLockedDate(request.resource.data.get('date', '')))
+            || cashMovementOnlyTransaction(docId)
+            || correctionCovers(
+                request.resource.data.get('cashClosingCorrectionId', ''), docId));
+      allow delete: if isOwnerData(resource.data)
+        && (!isLockedDate(resource.data.get('date', ''))
+            || correctionDeleteCovers(docId));
     }
 
     match /categories/{docId} {
@@ -103,6 +490,142 @@ service cloud.firestore {
       allow create: if validNewOwner() && validCategory(request.resource.data);
       allow update: if ownerUpdate() && validCategory(request.resource.data);
       allow delete: if isOwnerData(resource.data);
+    }
+
+    match /creditPayments/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validCreditPayment(request.resource.data)
+        && (!isLockedDate(request.resource.data.date)
+            || correctionCovers(
+                request.resource.data.get('cashClosingCorrectionId', ''), docId));
+      allow update: if ownerUpdate() && validCreditPayment(request.resource.data)
+        && ((!isLockedDate(resource.data.date)
+              && !isLockedDate(request.resource.data.date))
+            || correctionCovers(
+                request.resource.data.get('cashClosingCorrectionId', ''), docId));
+      allow delete: if isOwnerData(resource.data)
+        && (!isLockedDate(resource.data.date)
+            || correctionDeleteCovers(docId));
+    }
+
+    match /fiadoCharges/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validFiadoCharge(request.resource.data);
+      allow update: if ownerUpdate() && validFiadoCharge(request.resource.data);
+      allow delete: if isOwnerData(resource.data);
+    }
+
+    match /orders/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validOrder(request.resource.data)
+        && orderTerminalUnlocked(request.resource.data)
+        && (!isLockedDate(request.resource.data.get('cashMovementDate', ''))
+            || correctionCovers(
+                request.resource.data.get('cashClosingCorrectionId', ''), docId));
+      allow update: if ownerUpdate() && validOrder(request.resource.data)
+        && ((orderTerminalUnlocked(resource.data)
+              && orderTerminalUnlocked(request.resource.data))
+            || allocationOnlyOrder(docId)
+            || correctionCovers(
+                request.resource.data.get('cashClosingCorrectionId', ''), docId));
+      allow delete: if isOwnerData(resource.data)
+        && ((resource.data.get('cancelledAt', null) == null
+              || !isLockedDate(resource.data.cancelledAt))
+            || correctionDeleteCovers(docId));
+    }
+
+    match /orderPayments/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validOrderPayment(request.resource.data)
+        && (!isLockedDate(request.resource.data.date)
+            || correctionCovers(
+                request.resource.data.get('cashClosingCorrectionId', ''), docId));
+      allow update: if ownerUpdate() && validOrderPayment(request.resource.data)
+        && ((!isLockedDate(resource.data.date)
+              && !isLockedDate(request.resource.data.date))
+            || correctionCovers(
+                request.resource.data.get('cashClosingCorrectionId', ''), docId));
+      allow delete: if isOwnerData(resource.data)
+        && (!isLockedDate(resource.data.date)
+            || correctionDeleteCovers(docId));
+    }
+
+    // Configurações: o ID do documento é o próprio uid da conta. A leitura
+    // pelo próprio ID é liberada mesmo antes de o documento existir (a
+    // primeira abertura das configurações lê um documento ausente).
+    match /settings/{docId} {
+      allow get: if signedIn() && docId == request.auth.uid;
+      allow list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && docId == request.auth.uid
+        && validShopSettings(request.resource.data);
+      allow update: if ownerUpdate() && docId == request.auth.uid
+        && validShopSettings(request.resource.data);
+      allow delete: if signedIn() && docId == request.auth.uid
+        && (resource == null || isOwnerData(resource.data));
+    }
+
+    // Fechamento de caixa: um documento por dia ({uid}__{data}). Criar
+    // exige a trava apontando para o dia (ou além) no mesmo lote.
+    // Atualizar só como correção: uma correção nova por vez, com o
+    // documento de correção presente e mirando este fechamento.
+    // Apagar só junto da trava (reset do sistema).
+    match /cashClosings/{docId} {
+      // A leitura de um dia ainda não fechado (documento inexistente)
+      // precisa passar para a própria conta: é assim que o fechamento
+      // confere que o dia está livre.
+      allow get: if signedIn()
+        && docId.matches('^' + request.auth.uid + '__[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (resource == null || isOwnerData(resource.data));
+      allow list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validClosing(request.resource.data)
+        && docId == request.auth.uid + '__' + request.resource.data.date
+        && existsAfter(lockPath())
+        && getAfter(lockPath()).data.lockedThrough >= request.resource.data.date;
+      allow update: if ownerUpdate() && validClosing(request.resource.data)
+        && request.resource.data.date == resource.data.date
+        && request.resource.data.closedAt == resource.data.closedAt
+        && request.resource.data.corrections.size()
+            == resource.data.corrections.size() + 1
+        && request.resource.data.correctionIds.hasAll(resource.data.correctionIds)
+        && correctionCoversClosing(
+            request.resource.data.get('lastCorrectionId', ''), docId);
+      allow delete: if isOwnerData(resource.data) && !existsAfter(lockPath());
+    }
+
+    // Trava do dia fechado: o ID é o próprio uid. A trava nunca anda
+    // para trás e só sai junto do fechamento mais recente (reset).
+    match /cashClosingLocks/{docId} {
+      allow get: if signedIn() && docId == request.auth.uid;
+      allow list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && docId == request.auth.uid
+        && validLock(request.resource.data)
+        && existsAfter(closingPath(request.resource.data.lockedThrough));
+      allow update: if ownerUpdate() && docId == request.auth.uid
+        && validLock(request.resource.data)
+        && request.resource.data.lockedThrough >= resource.data.lockedThrough
+        && existsAfter(closingPath(request.resource.data.lockedThrough))
+        && (request.resource.data.get('lastCorrectionId', '')
+              == resource.data.get('lastCorrectionId', '')
+            || correctionCoversClosing(
+                request.resource.data.get('lastCorrectionId', ''),
+                request.auth.uid + '__'
+                  + getAfter(correctionPath(
+                      request.resource.data.get('lastCorrectionId', ''))).data.closingDate));
+      allow delete: if signedIn() && docId == request.auth.uid
+        && (resource == null
+            || (isOwnerData(resource.data)
+                && !existsAfter(closingPath(resource.data.lockedThrough))));
+    }
+
+    // Correções de dias fechados: registro imutável (só o reset apaga,
+    // junto da trava).
+    match /cashClosingCorrections/{docId} {
+      allow get, list: if resource != null && isOwnerData(resource.data);
+      allow create: if validNewOwner() && validCorrection(request.resource.data)
+        && existsAfter(closingPath(request.resource.data.closingDate))
+        && getAfter(closingPath(request.resource.data.closingDate)).data.correctionIds.hasAny([docId]);
+      allow update: if false;
+      allow delete: if isOwnerData(resource.data) && !existsAfter(lockPath());
     }
 
     // Qualquer outra coleção: negado por padrão.
