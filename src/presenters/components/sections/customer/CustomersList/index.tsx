@@ -27,12 +27,12 @@ export const CustomersList: React.FC = () => {
       const linked = credits.filter(
         (t) => t.customerId === c.id || (!t.customerId && t.customerName === c.name)
       );
-      const pending = linked.filter((t) => !t.isPaid);
-      const paid = linked.filter((t) => t.isPaid);
+      const pending = linked.filter((t) => t.remainingCents > 0);
+      const paid = linked.filter((t) => t.remainingCents === 0);
       return {
         customer: c,
-        totalPending: pending.reduce((s, t) => s + t.value, 0),
-        totalPaid: paid.reduce((s, t) => s + t.value, 0),
+        totalPending: pending.reduce((s, t) => s + t.remainingCents, 0),
+        totalPaid: linked.reduce((s, t) => s + t.paidAmountCents, 0),
         pendingCount: pending.length,
         paidCount: paid.length,
         transactions: linked,
@@ -205,10 +205,10 @@ export const CustomersList: React.FC = () => {
                         {[...txs]
                           .sort((a, b) => new Date(b.date as Date).getTime() - new Date(a.date as Date).getTime())
                           .map((t) => (
-                            <div key={t.id} className={`${styles.txItem} ${t.isPaid ? styles.txPaid : styles.txPending}`}>
+                            <div key={t.id} className={`${styles.txItem} ${t.remainingCents === 0 ? styles.txPaid : styles.txPending}`}>
                               <div className={styles.txLeft}>
-                                <span className={`${styles.txStatus} ${t.isPaid ? styles.txStatusPaid : styles.txStatusPending}`}>
-                                  {t.isPaid ? "✓" : "⏳"}
+                                <span className={`${styles.txStatus} ${t.remainingCents === 0 ? styles.txStatusPaid : styles.txStatusPending}`}>
+                                  {t.remainingCents === 0 ? "✓" : "⏳"}
                                 </span>
                                 <div>
                                   <div className={styles.txDesc}>
@@ -219,8 +219,11 @@ export const CustomersList: React.FC = () => {
                                   <div className={styles.txDate}>{fmtDate(t.date)}</div>
                                 </div>
                               </div>
-                              <div className={`${styles.txAmount} ${t.isPaid ? styles.txAmountPaid : styles.txAmountPending}`}>
-                                {formatCurrency(t.value)}
+                              <div className={`${styles.txAmount} ${t.remainingCents === 0 ? styles.txAmountPaid : styles.txAmountPending}`}>
+                                {formatCurrency(t.remainingCents > 0 ? t.remainingCents : t.valueCents)}
+                                {t.paidAmountCents > 0 && t.remainingCents > 0 && (
+                                  <span> restante de {formatCurrency(t.valueCents)}</span>
+                                )}
                               </div>
                             </div>
                           ))}

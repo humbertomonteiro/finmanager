@@ -38,11 +38,23 @@ service cloud.firestore {
       return value is string || value is timestamp;
     }
 
+    function optCents(data, field) {
+      return !(field in data) || data[field] == null
+        || (data[field] is int && data[field] >= 0 && data[field] < 10000000000);
+    }
+
     function validProduct(data) {
+      // Dinheiro em centavos inteiros (formato atual); o formato legado em
+      // reais continua aceito durante a transição, até a migração rodar.
       return shortString(data.name, 200)
         && data.name.size() >= 2
-        && data.costPrice is number && data.costPrice >= 0
-        && data.salePrice is number && data.salePrice >= 0
+        && (
+          (data.costPriceCents is int && data.costPriceCents >= 0
+            && data.salePriceCents is int && data.salePriceCents >= 0)
+          || (data.costPrice is number && data.costPrice >= 0
+            && data.salePrice is number && data.salePrice >= 0)
+        )
+        && optCents(data, 'lastSalePriceCents')
         && (!('stock' in data) || (data.stock is int && data.stock >= 0))
         && optShortString(data, 'supplier', 200)
         && optShortString(data, 'description', 1000);
@@ -60,9 +72,34 @@ service cloud.firestore {
           'sale', 'purchase', 'aporte', 'service', 'payment',
           'credit_sale', 'credit_service', 'adjustment'
         ]
-        && data.value is number
-        && (data.type == 'adjustment' || data.value > 0)
-        && data.value < 100000000
+        && (
+          // Formato atual: centavos inteiros.
+          (data.valueCents is int
+            && (data.type == 'adjustment' ? data.valueCents >= 0 : data.valueCents > 0)
+            && data.valueCents < 10000000000)
+          // Formato legado (reais), aceito só durante a transição.
+          || (data.value is number
+            && (data.type == 'adjustment' || data.value > 0)
+            && data.value < 100000000)
+        )
+        && optCents(data, 'baseValueCents')
+        && optCents(data, 'discountCents')
+        && optCents(data, 'markupCents')
+        && optCents(data, 'serviceCostCents')
+        && optCents(data, 'paidAmountCents')
+        && (!('markupPercentage' in data) || data.markupPercentage == null
+            || (data.markupPercentage is number
+                && data.markupPercentage >= 0 && data.markupPercentage <= 100))
+        && (!('creditPaymentIds' in data) || data.creditPaymentIds == null
+            || (data.creditPaymentIds is list && data.creditPaymentIds.size() <= 500))
+        && (!('dueDate' in data) || data.dueDate == null || dateLike(data.dueDate))
+        && (!('lastPaymentAt' in data) || data.lastPaymentAt == null
+            || dateLike(data.lastPaymentAt))
+        && (!('paymentMethod' in data) || data.paymentMethod in [
+            'pix', 'dinheiro', 'cartao', 'fiado', 'outro', 'nao_informado'
+          ])
+        && (!('isPaid' in data) || data.isPaid is bool)
+        && (!('markupApplied' in data) || data.markupApplied is bool)
         && optShortString(data, 'description', 1000)
         && optShortString(data, 'customerName', 200)
         && optShortString(data, 'customerId', 200)
@@ -70,11 +107,62 @@ service cloud.firestore {
             || (data.discount is number && data.discount >= 0))
         && (!('items' in data) || data.items == null
             || (data.items is list && data.items.size() <= 200))
-        && (!('date' in data) || dateLike(data.date));
+        && (!('date' in data) || dateLike(data.date))
+        && (!('paidAt' in data) || data.paidAt == null || dateLike(data.paidAt));
     }
 
     function validCategory(data) {
       return shortString(data.name, 200) && data.name.size() >= 1;
+    }
+
+    function validCreditPayment(data) {
+      // Pagamento de fiado: valor positivo em centavos, alocações por
+      // venda (snapshots) e status ativo/desfeito.
+      return shortString(data.customerName, 200)
+        && data.customerName.size() >= 1
+        && data.amountCents is int
+        && data.amountCents > 0
+        && data.amountCents < 10000000000
+        && optCents(data, 'remainingAfterCents')
+        && dateLike(data.date)
+        && data.paymentMethod in ['pix', 'dinheiro', 'cartao', 'outro']
+        && data.allocations is list
+        && data.allocations.size() >= 1
+        && data.allocations.size() <= 200
+        && data.status in ['active', 'reversed']
+        && optShortString(data, 'customerId', 200)
+        && (!('createdAt' in data) || dateLike(data.createdAt))
+        && (!('updatedAt' in data) || dateLike(data.updatedAt))
+        && (!('reversedAt' in data) || data.reversedAt == null
+            || dateLike(data.reversedAt));
+    }
+
+    function validFiadoCharge(data) {
+      // Registro de cobrança enviada pelo WhatsApp.
+      return shortString(data.customerName, 200)
+        && data.customerName.size() >= 1
+        && dateLike(data.sentAt)
+        && data.templateKind in ['gentle', 'overdue']
+        && data.totalCents is int
+        && data.totalCents >= 0
+        && data.totalCents < 10000000000
+        && optShortString(data, 'customerId', 200)
+        && optShortString(data, 'phone', 20)
+        && (!('dueDate' in data) || data.dueDate == null || dateLike(data.dueDate));
+    }
+
+    function validShopSettings(data) {
+      // Configurações da loja (Pix, acréscimo, mensagens) em settings/{uid}.
+      return optShortString(data, 'shopName', 120)
+        && optShortString(data, 'pixKey', 200)
+        && data.creditMarkupPercentage is number
+        && data.creditMarkupPercentage >= 0
+        && data.creditMarkupPercentage <= 100
+        && shortString(data.gentleTemplate, 2000)
+        && data.gentleTemplate.size() >= 1
+        && shortString(data.overdueTemplate, 2000)
+        && data.overdueTemplate.size() >= 1
+        && (!('updatedAt' in data) || dateLike(data.updatedAt));
     }
 
     match /products/{docId} {
@@ -103,6 +191,34 @@ service cloud.firestore {
       allow create: if validNewOwner() && validCategory(request.resource.data);
       allow update: if ownerUpdate() && validCategory(request.resource.data);
       allow delete: if isOwnerData(resource.data);
+    }
+
+    match /creditPayments/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validCreditPayment(request.resource.data);
+      allow update: if ownerUpdate() && validCreditPayment(request.resource.data);
+      allow delete: if isOwnerData(resource.data);
+    }
+
+    match /fiadoCharges/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validFiadoCharge(request.resource.data);
+      allow update: if ownerUpdate() && validFiadoCharge(request.resource.data);
+      allow delete: if isOwnerData(resource.data);
+    }
+
+    // Configurações: o ID do documento é o próprio uid da conta. A leitura
+    // pelo próprio ID é liberada mesmo antes de o documento existir (a
+    // primeira abertura das configurações lê um documento ausente).
+    match /settings/{docId} {
+      allow get: if signedIn() && docId == request.auth.uid;
+      allow list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && docId == request.auth.uid
+        && validShopSettings(request.resource.data);
+      allow update: if ownerUpdate() && docId == request.auth.uid
+        && validShopSettings(request.resource.data);
+      allow delete: if signedIn() && docId == request.auth.uid
+        && (resource == null || isOwnerData(resource.data));
     }
 
     // Qualquer outra coleção: negado por padrão.

@@ -14,6 +14,25 @@ import {
   type BackupDocument,
   type BackupFile,
 } from "./backupFormat";
+import {
+  productFromFirestore,
+  productToFirestore,
+  transactionFromFirestore,
+  transactionToFirestore,
+  assertNoUndefined,
+} from "../repositories/moneyMapping";
+import {
+  creditPaymentFromFirestore,
+  creditPaymentToFirestore,
+} from "../repositories/FirebaseCreditPaymentRepository";
+import {
+  fiadoChargeFromFirestore,
+  fiadoChargeToFirestore,
+} from "../repositories/FirebaseFiadoChargeRepository";
+import {
+  shopSettingsFromFirestore,
+  shopSettingsToFirestore,
+} from "../repositories/FirebaseSettingsRepository";
 
 /** Converte Timestamps do Firestore para texto ISO (JSON não guarda Timestamp). */
 function normalizeForBackup(value: unknown): unknown {
@@ -68,8 +87,41 @@ export async function importAccountData(
     for (let i = 0; i < docs.length; i += BATCH_LIMIT) {
       const batch = writeBatch(db);
       for (const item of docs.slice(i, i + BATCH_LIMIT)) {
-        const ref = doc(db, name, item.id);
-        batch.set(ref, { ...item.data, userId: uid });
+        // As configurações vivem em settings/{uid}: o ID do arquivo é
+        // remapeado para a conta atual.
+        const docId = name === "settings" ? uid : item.id;
+        const ref = doc(db, name, docId);
+        // Dinheiro é normalizado para centavos na importação: backups
+        // antigos (reais com decimais) são convertidos e os campos legados
+        // não voltam para o banco.
+        let payload: Record<string, unknown>;
+        if (name === "products") {
+          payload = productToFirestore(productFromFirestore(item.data, item.id), uid);
+        } else if (name === "transactions") {
+          payload = transactionToFirestore(
+            transactionFromFirestore(item.data, item.id),
+            uid
+          );
+        } else if (name === "creditPayments") {
+          payload = creditPaymentToFirestore(
+            creditPaymentFromFirestore(item.data, item.id),
+            uid
+          );
+        } else if (name === "fiadoCharges") {
+          payload = fiadoChargeToFirestore(
+            fiadoChargeFromFirestore(item.data, item.id),
+            uid
+          );
+        } else if (name === "settings") {
+          payload = shopSettingsToFirestore(
+            shopSettingsFromFirestore(item.data, uid),
+            uid
+          );
+        } else {
+          payload = { ...item.data, userId: uid };
+        }
+        assertNoUndefined(payload, name);
+        batch.set(ref, payload);
       }
       await batch.commit();
       imported[name] += Math.min(BATCH_LIMIT, docs.length - i);

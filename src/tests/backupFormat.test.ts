@@ -16,6 +16,9 @@ const sample = () =>
         { id: "t2", data: { type: "service", value: 40 } },
       ],
       categories: [],
+      creditPayments: [{ id: "pay1", data: { amountCents: 980 } }],
+      fiadoCharges: [],
+      settings: [{ id: "uid1", data: { pixKey: "loja@exemplo.com" } }],
     },
     new Date("2026-12-14T12:00:00Z")
   );
@@ -25,13 +28,34 @@ describe("backupFormat", () => {
     const backup = sample();
     const parsed = parseBackup(JSON.stringify(backup));
     expect(parsed.app).toBe("finmanager");
-    expect(parsed.version).toBe(1);
+    expect(parsed.version).toBe(3);
     expect(backupCounts(parsed)).toEqual({
       products: 1,
       customers: 1,
       transactions: 2,
       categories: 0,
+      creditPayments: 1,
+      fiadoCharges: 0,
+      settings: 1,
     });
+  });
+
+  it("backup da versão 2 lê com as coleções novas vazias", () => {
+    const parsed = parseBackup(
+      JSON.stringify({
+        app: "finmanager",
+        version: 2,
+        collections: {
+          products: [{ id: "p1", data: { name: "Caderno" } }],
+          transactions: [],
+        },
+      })
+    );
+    expect(parsed.version).toBe(2);
+    expect(parsed.collections.creditPayments).toEqual([]);
+    expect(parsed.collections.fiadoCharges).toEqual([]);
+    expect(parsed.collections.settings).toEqual([]);
+    expect(backupCounts(parsed).creditPayments).toBe(0);
   });
 
   it("aceita backup sem uma das coleções (trata como vazia)", () => {

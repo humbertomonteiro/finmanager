@@ -1,147 +1,94 @@
 // src/presenters/components/sections/transaction/Metrics/index.tsx
 import { useMemo, useState } from "react";
 import { Transaction } from "../../../../../domain/entities/Transaction";
+import type { CivilPeriod } from "../../../../../domain/civilDate";
+import { summarizeTransactions } from "../../../../../domain/services/FinancialSummary";
+import { useTransaction } from "../../../../contexts/TransactionContext";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import styles from "./metrics.module.css";
 
 interface MetricsProps {
-  filteredTransactions: Transaction[];
+  /** Mantido por compatibilidade; o cálculo usa `transactions` + período. */
+  filteredTransactions?: Transaction[];
   transactions: Transaction[];
+  period?: CivilPeriod;
   onCreditClick?: () => void;
 }
 
 export default function Metrics({
-  filteredTransactions,
   transactions,
+  period,
   onCreditClick,
 }: MetricsProps) {
+  const { creditPayments } = useTransaction();
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const metrics = useMemo(() => {
-    const totals = filteredTransactions.reduce(
-      (acc, t) => {
-        if (t.type === "sale") acc.sales += t.value;
-        else if (t.type === "credit_sale" || t.type === "credit_service") {
-          if (t.isPaid) acc.creditPaid += t.value;
-          else acc.creditPending += t.value;
-        } else if (t.type === "purchase") acc.purchases += t.value;
-        else if (t.type === "aporte") acc.aportes += t.value;
-        else if (t.type === "payment") acc.payments += t.value;
-        else if (t.type === "service") acc.services += t.value;
-        return acc;
-      },
-      {
-        sales: 0,
-        purchases: 0,
-        aportes: 0,
-        payments: 0,
-        services: 0,
-        creditPaid: 0,
-        creditPending: 0,
-      }
-    );
-
-    const revenue =
-      totals.sales + totals.aportes + totals.services + totals.creditPaid;
-    const expenses = totals.purchases + totals.payments;
-    const balance = revenue - expenses;
-    const creditPendingTotal = transactions
-      .filter(
-        (t) =>
-          (t.type === "credit_sale" && !t.isPaid) ||
-          (t.type === "credit_service" && !t.isPaid)
-      )
-      .reduce((s, t) => s + t.value, 0);
-
-    return { totals, revenue, expenses, balance, creditPendingTotal };
-  }, [filteredTransactions, transactions]);
+  const summary = useMemo(
+    () => summarizeTransactions(transactions, period, creditPayments),
+    [transactions, period, creditPayments]
+  );
 
   const cards = [
     {
-      id: "revenue",
-      label: "Receitas",
-      value: metrics.revenue,
+      id: "accrual",
+      label: "Vendido (competência)",
+      valueCents: summary.accrualRevenueCents,
       variant: "green",
       icon: (
-        <svg
-          width="22"
-          height="22"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-        >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
           <path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6" />
         </svg>
       ),
       details: [
-        { label: "Vendas", value: metrics.totals.sales },
-        { label: "Serviços", value: metrics.totals.services },
-        { label: "Aportes", value: metrics.totals.aportes },
-        { label: "Fiado recebido", value: metrics.totals.creditPaid },
+        { label: "Produtos (sem acréscimo)", valueCents: summary.productAccrualBaseCents },
+        { label: "Serviços", valueCents: summary.serviceAccrualCents },
+        { label: "Acréscimo de fiado", valueCents: summary.creditMarkupCents },
       ],
     },
     {
-      id: "expenses",
-      label: "Despesas",
-      value: metrics.expenses,
-      variant: "red",
+      id: "cash",
+      label: "Entrou em caixa",
+      valueCents: summary.cashInflowCents,
+      variant: "green",
       icon: (
-        <svg
-          width="22"
-          height="22"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-        >
-          <line x1="12" y1="5" x2="12" y2="19" />
-          <polyline points="19 12 12 19 5 12" />
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <rect x="2" y="6" width="20" height="12" rx="2" />
+          <circle cx="12" cy="12" r="2" />
+          <path d="M6 12h.01M18 12h.01" />
         </svg>
       ),
       details: [
-        { label: "Compras", value: metrics.totals.purchases },
-        { label: "Pagamentos", value: metrics.totals.payments },
+        { label: "Vendas recebidas", valueCents: summary.cashSalesCents },
+        { label: "Serviços recebidos", valueCents: summary.cashServicesCents },
+        { label: "Fiado recebido no período", valueCents: summary.cashCreditReceivedCents },
+        { label: "Aportes (capital, fora da receita)", valueCents: summary.capitalContributionsCents },
       ],
     },
     {
       id: "balance",
-      label: "Saldo",
-      value: metrics.balance,
-      variant: metrics.balance >= 0 ? "green" : "red",
+      label: "Saldo de caixa do período",
+      valueCents: summary.cashBalanceCents,
+      variant: summary.cashBalanceCents >= 0 ? "green" : "red",
       icon: (
-        <svg
-          width="22"
-          height="22"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-        >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
           <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
           <polyline points="16 7 22 7 22 13" />
         </svg>
       ),
       details: [
-        { label: "Receitas", value: metrics.revenue },
-        { label: "Despesas", value: -metrics.expenses },
+        { label: "Entradas de caixa", valueCents: summary.cashInflowCents },
+        { label: "Aportes", valueCents: summary.capitalContributionsCents },
+        { label: "Saídas (compras e pagamentos)", valueCents: -summary.cashOutflowCents },
       ],
     },
     {
       id: "credit",
       label: "Fiado pendente",
-      value: metrics.creditPendingTotal,
+      valueCents: summary.receivableCents,
       variant: "amber",
       clickable: true,
       icon: (
-        <svg
-          width="22"
-          height="22"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-        >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
           <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
           <circle cx="9" cy="7" r="4" />
           <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
@@ -172,7 +119,7 @@ export default function Metrics({
             <div className={styles.iconBg}>{card.icon}</div>
           </div>
           <div className={`${styles.value} ${styles[card.variant]}`}>
-            {formatCurrency(card.value)}
+            {formatCurrency(card.valueCents)}
           </div>
           {card.details.length > 0 && (
             <div
@@ -185,10 +132,10 @@ export default function Metrics({
                   <span className={styles.detailLabel}>{d.label}</span>
                   <span
                     className={`${styles.detailValue} ${
-                      d.value < 0 ? styles.red : ""
+                      d.valueCents < 0 ? styles.red : ""
                     }`}
                   >
-                    {formatCurrency(Math.abs(d.value))}
+                    {formatCurrency(Math.abs(d.valueCents))}
                   </span>
                 </div>
               ))}
