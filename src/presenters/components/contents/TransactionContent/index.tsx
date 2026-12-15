@@ -1,8 +1,13 @@
 // src/presenters/components/contents/TransactionContent/index.tsx
 import { useState, useMemo } from "react";
 import { useTransaction } from "../../../contexts/TransactionContext";
-import { useTransactionFilters } from "../../../hooks/useTransactionFilters";
 import { ActiveViewProps, type EditingData } from "../../../pages/Dashboard";
+import {
+  addDaysCivil,
+  startOfMonthCivil,
+  todayCivilDate,
+  type CivilPeriod,
+} from "../../../../domain/civilDate";
 import TransactionCard from "../../sections/transaction/TransactionCard";
 import Metrics from "../../sections/transaction/Metrics";
 import styles from "./transactionContent.module.css";
@@ -19,19 +24,24 @@ export default function TransactionContent({
   showAll = false,
 }: TransactionContentProps) {
   const { transactions } = useTransaction();
-  const { filteredTransactions } = useTransactionFilters(
-    transactions,
-    ITEMS_PER_PAGE
-  );
 
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [periodFilter, setPeriodFilter] = useState(showAll ? "all" : "month");
 
+  const period = useMemo<CivilPeriod>(() => {
+    const today = todayCivilDate();
+    if (periodFilter === "today") return { startCivil: today, endCivil: today };
+    if (periodFilter === "week")
+      return { startCivil: addDaysCivil(today, -6), endCivil: today };
+    if (periodFilter === "month")
+      return { startCivil: startOfMonthCivil(today), endCivil: today };
+    return {};
+  }, [periodFilter]);
+
   const displayed = useMemo(() => {
-    let list = [...transactions].sort(
-      (a, b) =>
-        new Date(b.date as Date).getTime() - new Date(a.date as Date).getTime()
+    let list = [...transactions].sort((a, b) =>
+      b.dateCivil.localeCompare(a.dateCivil)
     );
 
     if (search.trim()) {
@@ -48,28 +58,16 @@ export default function TransactionContent({
       list = list.filter((t) => t.type === typeFilter);
     }
 
-    if (periodFilter !== "all") {
-      const now = new Date();
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      list = list.filter((t) => {
-        const d = new Date(t.date as Date);
-        if (periodFilter === "today") return d >= today;
-        if (periodFilter === "week") {
-          const w = new Date(today);
-          w.setDate(w.getDate() - 7);
-          return d >= w;
-        }
-        if (periodFilter === "month")
-          return (
-            d.getMonth() === now.getMonth() &&
-            d.getFullYear() === now.getFullYear()
-          );
-        return true;
-      });
+    if (period.startCivil || period.endCivil) {
+      list = list.filter(
+        (t) =>
+          (!period.startCivil || t.dateCivil >= period.startCivil) &&
+          (!period.endCivil || t.dateCivil <= period.endCivil)
+      );
     }
 
     return showAll ? list : list.slice(0, 5);
-  }, [transactions, search, typeFilter, periodFilter, showAll]);
+  }, [transactions, search, typeFilter, period, showAll]);
 
   const pages = Math.max(1, Math.ceil(displayed.length / ITEMS_PER_PAGE));
   const [page, setPage] = useState(1);
@@ -81,14 +79,8 @@ export default function TransactionContent({
     <div className={styles.container}>
       {/* Metrics */}
       <Metrics
-        filteredTransactions={
-          periodFilter === "all"
-            ? transactions
-            : displayed.length
-            ? displayed
-            : filteredTransactions
-        }
         transactions={transactions}
+        period={period}
         onCreditClick={() => handleActiveView("credit-sales")}
       />
 

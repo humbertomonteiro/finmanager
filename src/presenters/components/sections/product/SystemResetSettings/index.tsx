@@ -15,6 +15,7 @@ import {
   importAccountData,
 } from "../../../../../infrastructure/backup/firestoreBackup";
 import type { ResetType } from "../../../../../domain/usecases/ResetSystemUsecase";
+import { FiadoSettings } from "../../settings/FiadoSettings";
 import styles from "./systemResetSettings.module.css";
 
 type ResetMode = "transactions" | "products" | "all";
@@ -105,7 +106,7 @@ export const SystemResetSettings: React.FC = () => {
       await refreshAll();
       setPendingImport(null);
       showResult(
-        `Importação concluída: ${imported.products} produtos, ${imported.customers} clientes, ${imported.transactions} transações.`,
+        `Importação concluída: ${imported.products} produtos, ${imported.customers} clientes, ${imported.transactions} transações, ${imported.creditPayments} pagamentos de fiado.`,
         "success"
       );
     } catch (err) {
@@ -193,19 +194,22 @@ export const SystemResetSettings: React.FC = () => {
           </div>
           <div className={styles.statItem}>
             <div className={styles.statValue}>
-              {transactions.filter((t) => t.type === "credit_sale" && !t.isPaid).length}
+              {transactions.filter((t) => t.isCredit && t.remainingCents > 0).length}
             </div>
             <div className={styles.statLabel}>Fiados pendentes</div>
           </div>
         </div>
       </div>
 
+      <FiadoSettings />
+
       {/* Backup */}
       <div className={styles.backupCard}>
         <div className={styles.statsTitle}>Backup dos dados</div>
         <p className={styles.backupDesc}>
-          Baixe uma cópia completa dos dados da conta (produtos, clientes e
-          transações) em arquivo JSON. Guarde em local seguro — é a sua rede
+          Baixe uma cópia completa dos dados da conta (produtos, clientes,
+          transações, pagamentos e cobranças de fiado e configurações) em
+          arquivo JSON. Guarde em local seguro — é a sua rede
           de segurança. Para restaurar, importe o arquivo aqui.
         </p>
         <div className={styles.backupActions}>
@@ -236,8 +240,10 @@ export const SystemResetSettings: React.FC = () => {
             </p>
             <p className={styles.backupDesc}>
               O arquivo contém {importCounts.products} produtos,{" "}
-              {importCounts.customers} clientes e {importCounts.transactions}{" "}
-              transações. Registros com o mesmo código serão sobrescritos.
+              {importCounts.customers} clientes, {importCounts.transactions}{" "}
+              transações, {importCounts.creditPayments} pagamentos de fiado e{" "}
+              {importCounts.fiadoCharges} cobranças registradas. Registros com
+              o mesmo código serão sobrescritos.
               Recomendamos baixar um backup atual antes de importar.
             </p>
             <div className={styles.backupActions}>
@@ -276,7 +282,7 @@ export const SystemResetSettings: React.FC = () => {
             <div>
               <div className={styles.actionTitle}>Apagar transações</div>
               <div className={styles.actionDesc}>
-                Remove todo o histórico de transações. Produtos e estoque são mantidos.
+                Remove todo o histórico de transações, pagamentos e cobranças de fiado. Produtos e estoque são mantidos.
               </div>
             </div>
             <button className={styles.btnDanger} onClick={() => setResetMode("transactions")} disabled={busy !== null}>
@@ -300,7 +306,7 @@ export const SystemResetSettings: React.FC = () => {
             <div>
               <div className={styles.actionTitle}>Resetar sistema completo</div>
               <div className={styles.actionDesc}>
-                Apaga TODOS os dados da conta: transações, produtos, clientes e categorias.
+                Apaga TODOS os dados da conta: transações, produtos, clientes, categorias, fiado e configurações.
               </div>
             </div>
             <button className={`${styles.btnDanger} ${styles.btnDangerFull}`} onClick={() => setResetMode("all")} disabled={busy !== null}>

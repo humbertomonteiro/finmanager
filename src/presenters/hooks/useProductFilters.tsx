@@ -74,8 +74,8 @@ export const useProductFilters = (
           bValue = b.code ?? "";
           break;
         case "price":
-          aValue = a.salePrice ?? 0;
-          bValue = b.salePrice ?? 0;
+          aValue = a.salePriceCents ?? 0;
+          bValue = b.salePriceCents ?? 0;
           break;
         case "stock":
           aValue = a.stock ?? 0;

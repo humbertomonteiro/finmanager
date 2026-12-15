@@ -21,10 +21,10 @@ export default function ProductCard({
   const { deleteProduct } = useProduct();
   const [deleting, setDeleting] = useState(false);
 
-  const profit = product.salePrice - product.costPrice;
+  const profit = product.salePriceCents - product.costPriceCents;
   const margin =
-    product.costPrice > 0
-      ? ((profit / product.costPrice) * 100).toFixed(1)
+    product.costPriceCents > 0
+      ? ((profit / product.costPriceCents) * 100).toFixed(1)
       : "0";
 
   const stock = product.stock ?? 0;
@@ -89,13 +89,13 @@ export default function ProductCard({
         <div className={styles.priceItem}>
           <div className={styles.priceLabel}>Custo</div>
           <div className={`${styles.priceValue} ${styles.priceCost}`}>
-            {formatCurrency(product.costPrice)}
+            {formatCurrency(product.costPriceCents)}
           </div>
         </div>
         <div className={styles.priceItem}>
           <div className={styles.priceLabel}>Venda</div>
           <div className={`${styles.priceValue} ${styles.priceSale}`}>
-            {formatCurrency(product.salePrice)}
+            {formatCurrency(product.salePriceCents)}
           </div>
         </div>
         <div className={styles.priceItem}>

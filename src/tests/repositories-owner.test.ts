@@ -62,6 +62,41 @@ const firestore = vi.hoisted(() => {
     deleteDoc: async (...args: unknown[]) => {
       calls.deleteDoc.push(args);
     },
+    runTransaction: async (
+      _db: unknown,
+      fn: (tx: {
+        get: (ref: { id: string }) => Promise<unknown>;
+        set: (ref: { id: string }, data: Record<string, unknown>) => void;
+      }) => Promise<unknown>
+    ) => {
+      const tx = {
+        get: async (ref: { id: string }) => {
+          const data = docsById.get(ref.id);
+          return {
+            exists: () => data !== undefined,
+            id: ref.id,
+            ref,
+            data: () => data,
+          };
+        },
+        set: (ref: { id: string }, data: Record<string, unknown>) => {
+          calls.setDoc.push([ref, data]);
+          docsById.set(ref.id, data);
+        },
+      };
+      return fn(tx);
+    },
+    writeBatch: () => ({
+      set: (ref: { id: string }, data: Record<string, unknown>) => {
+        calls.setDoc.push([ref, data]);
+        docsById.set(ref.id, data);
+      },
+      delete: (ref: { id: string }) => {
+        calls.deleteDoc.push([ref]);
+        docsById.delete(ref.id);
+      },
+      commit: async () => {},
+    }),
   };
 });
 

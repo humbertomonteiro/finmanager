@@ -38,17 +38,17 @@ export default function ProductContent({
     if (sortBy === "name") list.sort((a, b) => a.name.localeCompare(b.name));
     if (sortBy === "stock")
       list.sort((a, b) => (a.stock ?? 0) - (b.stock ?? 0));
-    if (sortBy === "price") list.sort((a, b) => b.salePrice - a.salePrice);
+    if (sortBy === "price") list.sort((a, b) => b.salePriceCents - a.salePriceCents);
     if (sortBy === "profit")
       list.sort(
-        (a, b) => b.salePrice - b.costPrice - (a.salePrice - a.costPrice)
+        (a, b) => b.salePriceCents - b.costPriceCents - (a.salePriceCents - a.costPriceCents)
       );
     if (sortBy === "margin") {
       list.sort((a, b) => {
         const ma =
-          a.costPrice > 0 ? (a.salePrice - a.costPrice) / a.costPrice : 0;
+          a.costPriceCents > 0 ? (a.salePriceCents - a.costPriceCents) / a.costPriceCents : 0;
         const mb =
-          b.costPrice > 0 ? (b.salePrice - b.costPrice) / b.costPrice : 0;
+          b.costPriceCents > 0 ? (b.salePriceCents - b.costPriceCents) / b.costPriceCents : 0;
         return mb - ma;
       });
     }

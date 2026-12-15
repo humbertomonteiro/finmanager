@@ -3,6 +3,11 @@ import React, { useState, useEffect } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useProduct } from "../../../../contexts/ProductContext";
 import { Product } from "../../../../../domain/entities/Product";
+import {
+  moneyCentsToInput,
+  parseMoneyToCents,
+  tryParseMoneyToCents,
+} from "../../../../../domain/money";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./createProductForm.module.css";
@@ -13,23 +18,6 @@ interface Props {
   product?: Product;
   handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
   onClose?: () => void;
-}
-
-function parseMoney(v: string): number {
-  if (!v) return 0;
-  let c = v.trim().replace(/R\$\s?/g, "");
-  const dots = (c.match(/\./g) || []).length;
-  const commas = (c.match(/,/g) || []).length;
-  if (dots > 0 && commas > 0) {
-    c = c.lastIndexOf(".") > c.lastIndexOf(",")
-      ? c.replace(/\./g, "").replace(",", ".")
-      : c.replace(/,/g, "");
-  } else if (commas === 1 && c.split(",")[1]?.length <= 2) {
-    c = c.replace(",", ".");
-  } else if (commas > 1) {
-    c = c.replace(/,/g, "");
-  }
-  return parseFloat(c) || 0;
 }
 
 export const CreateProductForm: React.FC<Props> = ({
@@ -57,17 +45,17 @@ export const CreateProductForm: React.FC<Props> = ({
       setCode(String(product.code || ""));
       setSupplier(product.supplier || "");
       setDesc(product.description || "");
-      setCost(product.costPrice.toString());
-      setSale(product.salePrice.toString());
+      setCost(moneyCentsToInput(product.costPriceCents));
+      setSale(moneyCentsToInput(product.salePriceCents));
       setStock(String(product.stock ?? 0));
     }
   }, [product]);
 
-  const cost   = parseMoney(costPrice);
-  const sale   = parseMoney(salePrice);
-  const profit = sale - cost;
-  const margin = cost > 0 ? ((profit / cost) * 100).toFixed(1) : null;
-  const showProfit = cost > 0 && sale > 0;
+  const costCents = tryParseMoneyToCents(costPrice) ?? 0;
+  const saleCents = tryParseMoneyToCents(salePrice) ?? 0;
+  const profitCents = saleCents - costCents;
+  const margin = costCents > 0 ? ((profitCents / costCents) * 100).toFixed(1) : null;
+  const showProfit = costCents > 0 && saleCents > 0;
 
   const handleClose = () => {
     if (onClose) onClose();
@@ -81,22 +69,27 @@ export const CreateProductForm: React.FC<Props> = ({
 
     try {
       if (!name.trim() || name.trim().length < 2) throw new Error("Nome deve ter ao menos 2 caracteres.");
-      if (cost <= 0)  throw new Error("Preço de custo deve ser maior que zero.");
-      if (sale <= 0)  throw new Error("Preço de venda deve ser maior que zero.");
-      if (sale < cost) throw new Error("Preço de venda não pode ser menor que o preço de custo.");
+      const parsedCostCents = parseMoneyToCents(costPrice);
+      const parsedSaleCents = parseMoneyToCents(salePrice);
+      if (parsedCostCents <= 0)  throw new Error("Preço de custo deve ser maior que zero.");
+      if (parsedSaleCents <= 0)  throw new Error("Preço de venda deve ser maior que zero.");
+      if (parsedSaleCents < parsedCostCents) throw new Error("Preço de venda não pode ser menor que o preço de custo.");
 
       const stockNum = parseInt(stock) || 0;
-      if (stockNum < 0) throw new Error("Estoque não pode ser negativo.");
+      if (!Number.isSafeInteger(stockNum) || stockNum < 0) throw new Error("Estoque não pode ser negativo.");
 
       const newProduct = new Product({
         id: isEditing ? product!.id : undefined,
+        userId: isEditing ? product!.userId : undefined,
         name:        name.trim(),
         code:        parseInt(code) || 0,
-        costPrice:   cost,
-        salePrice:   sale,
+        costPriceCents: parsedCostCents,
+        salePriceCents: parsedSaleCents,
+        lastSalePriceCents: isEditing ? product!.lastSalePriceCents : undefined,
         supplier:    supplier.trim() || null,
         description: description.trim() || undefined,
         stock:       stockNum,
+        createdAt:   isEditing ? product!.createdAt : undefined,
       });
 
       if (isEditing) {
@@ -211,17 +204,17 @@ export const CreateProductForm: React.FC<Props> = ({
 
           {/* Profit preview */}
           {showProfit && (
-            <div className={`${styles.profitBox} ${profit < 0 ? styles.profitNeg : ""}`}>
+            <div className={`${styles.profitBox} ${profitCents < 0 ? styles.profitNeg : ""}`}>
               <div className={styles.profitItem}>
                 <span className={styles.profitLabel}>Lucro unitário</span>
-                <span className={`${styles.profitValue} ${profit < 0 ? styles.profitValNeg : ""}`}>
-                  {formatCurrency(profit)}
+                <span className={`${styles.profitValue} ${profitCents < 0 ? styles.profitValNeg : ""}`}>
+                  {formatCurrency(profitCents)}
                 </span>
               </div>
               <div className={styles.profitDivider} />
               <div className={styles.profitItem}>
                 <span className={styles.profitLabel}>Margem</span>
-                <span className={`${styles.profitValue} ${profit < 0 ? styles.profitValNeg : ""}`}>
+                <span className={`${styles.profitValue} ${profitCents < 0 ? styles.profitValNeg : ""}`}>
                   {margin}%
                 </span>
               </div>

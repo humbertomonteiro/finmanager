@@ -62,6 +62,7 @@ login + regras). O arquivo `.env` **não** é versionado.
 - **Regras versionadas**: `firestore.rules` (dono-only + validação de tipos) e `firestore.indexes.json`, com testes em `tests/rules/`.
 - **Backup**: em Configurações, baixe/importe o backup completo em JSON. A Zona de Perigo baixa um backup e pede a senha antes de apagar qualquer coisa.
 - **Migração de dono** (dados antigos sem `userId`): `scripts/migrate-owner.mjs` (dry-run → backup fora do repo → `--apply` → `--check`) e `scripts/check-owner-fields.mjs`. Publique as regras novas **somente depois** da migração, senão os dados antigos ficam inacessíveis.
+- **Dinheiro em centavos** (Etapa 1B): todos os valores são guardados e calculados em centavos inteiros (`valueCents`, `costPriceCents` etc.); o app lê dados antigos em reais (dual-read) e grava sempre em centavos. Para converter os dados antigos de uma vez: `scripts/migrate-cents.mjs` (dry-run → `--apply --backup <arquivo fora do repo>` → `--check`), no mesmo padrão seguro da migração de dono. Rode a migração de dono **antes** desta. Transações têm forma de pagamento (Pix, dinheiro, cartão, fiado) e data editável; o dashboard separa competência (data da venda) de caixa (data do recebimento), aportes não contam como receita e o lucro usa o custo da época da venda.
 - **Cadastro de contas**: crie a conta da loja uma vez e depois desative novos cadastros no console (Authentication → Settings → "Enable create (sign-up)").
 
 ## Deploy
