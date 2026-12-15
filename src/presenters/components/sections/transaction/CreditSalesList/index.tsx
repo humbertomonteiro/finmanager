@@ -2,14 +2,15 @@
 import { useState, useMemo, useEffect } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useTransaction } from "../../../../contexts/TransactionContext";
-import { Transaction } from "../../../../../domain/entities/Transaction";
+import { Transaction, type PaymentMethod } from "../../../../../domain/entities/Transaction";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import styles from "./creditSalesList.module.css";
 
 type CreditTab = "pending" | "paid" | "all";
 
 export const CreditSalesList: React.FC = () => {
-  const { transactions, updateTransaction } = useTransaction();
+  const { transactions, markAsPaid } = useTransaction();
+  const [receiptMethod, setReceiptMethod] = useState<PaymentMethod>("pix");
   const [activeTab, setActiveTab] = useState<CreditTab>("pending");
   const [loading, setLoading] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -57,11 +58,11 @@ export const CreditSalesList: React.FC = () => {
   );
 
   const totalPending = useMemo(
-    () => displayedPending.reduce((s, t) => s + t.value, 0),
+    () => displayedPending.reduce((s, t) => s + t.valueCents, 0),
     [displayedPending]
   );
   const totalPaid = useMemo(
-    () => displayedPaid.reduce((s, t) => s + t.value, 0),
+    () => displayedPaid.reduce((s, t) => s + t.valueCents, 0),
     [displayedPaid]
   );
   const totalAll = totalPending + totalPaid;
@@ -80,7 +81,7 @@ export const CreditSalesList: React.FC = () => {
     () =>
       displayed
         .filter((t) => t.id && selectedIds.has(t.id))
-        .reduce((s, t) => s + t.value, 0),
+        .reduce((s, t) => s + t.valueCents, 0),
     [displayed, selectedIds]
   );
 
@@ -119,7 +120,7 @@ export const CreditSalesList: React.FC = () => {
   const handleMarkPaid = async (t: Transaction) => {
     if (
       !confirm(
-        `Confirmar recebimento de ${formatCurrency(t.value)} de ${
+        `Confirmar recebimento de ${formatCurrency(t.valueCents)} de ${
           t.customerName
         }?`
       )
@@ -127,8 +128,7 @@ export const CreditSalesList: React.FC = () => {
       return;
     setLoading(t.id ?? null);
     try {
-      t.markAsPaid();
-      await updateTransaction(t);
+      await markAsPaid(t.id!, receiptMethod);
     } catch (err) {
       alert(`Erro: ${errorMessage(err)}`);
     } finally {
@@ -145,7 +145,7 @@ export const CreditSalesList: React.FC = () => {
 
     const safeTotal = displayedPending
       .filter((t) => t.id && safeIds.has(t.id))
-      .reduce((s, t) => s + t.value, 0);
+      .reduce((s, t) => s + t.valueCents, 0);
 
     if (
       !confirm(
@@ -161,8 +161,7 @@ export const CreditSalesList: React.FC = () => {
         (t) => t.id && safeIds.has(t.id) && !t.isPaid
       );
       for (const t of toUpdate) {
-        t.markAsPaid();
-        await updateTransaction(t);
+        await markAsPaid(t.id!, receiptMethod);
       }
       exitSelectionMode();
     } catch (err) {
@@ -182,7 +181,7 @@ export const CreditSalesList: React.FC = () => {
     >((acc, t) => {
       const name = t.customerName || "Sem nome";
       if (!acc[name]) acc[name] = { total: 0, count: 0 };
-      acc[name].total += t.value;
+      acc[name].total += t.valueCents;
       acc[name].count += 1;
       return acc;
     }, {});
@@ -303,12 +302,25 @@ export const CreditSalesList: React.FC = () => {
 
         {/* Botão Selecionar — só na aba pendentes */}
         {activeTab === "pending" && displayedPending.length > 0 && (
-          <button
-            className={`${styles.btnSelect} ${selectionMode ? styles.btnSelectActive : ""}`}
-            onClick={selectionMode ? exitSelectionMode : enterSelectionMode}
-          >
-            {selectionMode ? "Cancelar" : "Selecionar"}
-          </button>
+          <>
+            <select
+              className={styles.btnSelect}
+              value={receiptMethod}
+              onChange={(e) => setReceiptMethod(e.target.value as PaymentMethod)}
+              aria-label="Forma de recebimento"
+            >
+              <option value="pix">Receber via Pix</option>
+              <option value="dinheiro">Receber em dinheiro</option>
+              <option value="cartao">Receber no cartão</option>
+              <option value="outro">Outra forma</option>
+            </select>
+            <button
+              className={`${styles.btnSelect} ${selectionMode ? styles.btnSelectActive : ""}`}
+              onClick={selectionMode ? exitSelectionMode : enterSelectionMode}
+            >
+              {selectionMode ? "Cancelar" : "Selecionar"}
+            </button>
+          </>
         )}
       </div>
 
@@ -415,7 +427,7 @@ export const CreditSalesList: React.FC = () => {
                   </div>
 
                   <div className={`${styles.amount} ${sale.isPaid ? styles.amountPaid : styles.amountPending}`}>
-                    {formatCurrency(sale.value)}
+                    {formatCurrency(sale.valueCents)}
                   </div>
                 </div>
 

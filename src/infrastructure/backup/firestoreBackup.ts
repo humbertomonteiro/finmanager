@@ -14,6 +14,13 @@ import {
   type BackupDocument,
   type BackupFile,
 } from "./backupFormat";
+import {
+  productFromFirestore,
+  productToFirestore,
+  transactionFromFirestore,
+  transactionToFirestore,
+  assertNoUndefined,
+} from "../repositories/moneyMapping";
 
 /** Converte Timestamps do Firestore para texto ISO (JSON não guarda Timestamp). */
 function normalizeForBackup(value: unknown): unknown {
@@ -69,7 +76,22 @@ export async function importAccountData(
       const batch = writeBatch(db);
       for (const item of docs.slice(i, i + BATCH_LIMIT)) {
         const ref = doc(db, name, item.id);
-        batch.set(ref, { ...item.data, userId: uid });
+        // Dinheiro é normalizado para centavos na importação: backups
+        // antigos (reais com decimais) são convertidos e os campos legados
+        // não voltam para o banco.
+        let payload: Record<string, unknown>;
+        if (name === "products") {
+          payload = productToFirestore(productFromFirestore(item.data, item.id), uid);
+        } else if (name === "transactions") {
+          payload = transactionToFirestore(
+            transactionFromFirestore(item.data, item.id),
+            uid
+          );
+        } else {
+          payload = { ...item.data, userId: uid };
+        }
+        assertNoUndefined(payload, name);
+        batch.set(ref, payload);
       }
       await batch.commit();
       imported[name] += Math.min(BATCH_LIMIT, docs.length - i);

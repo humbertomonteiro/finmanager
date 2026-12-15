@@ -3,7 +3,9 @@
  * Funções puras de montagem/validação — testáveis sem Firestore.
  */
 
-export const BACKUP_VERSION = 1;
+// Versão 2: dinheiro em centavos inteiros. A importação aceita a versão 1
+// (reais com decimais) e converte para centavos ao gravar.
+export const BACKUP_VERSION = 2;
 
 export const BACKUP_COLLECTIONS = [
   "products",

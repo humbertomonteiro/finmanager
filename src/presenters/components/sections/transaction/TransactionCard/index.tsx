@@ -1,6 +1,7 @@
 // src/presenters/components/sections/transaction/TransactionCard/index.tsx
 import React, { useState } from "react";
-import { Transaction } from "../../../../../domain/entities/Transaction";
+import { Transaction, PAYMENT_METHOD_LABELS } from "../../../../../domain/entities/Transaction";
+import { formatCivilDate } from "../../../../../domain/civilDate";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { TransactionDetails } from "../TransactionDetails";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
@@ -83,12 +84,7 @@ const TransactionCard: React.FC<TransactionCardProps> = ({
     (transaction.type === "credit_sale" && !transaction.isPaid) ||
     (transaction.type === "credit_service" && !transaction.isPaid);
 
-  const date = new Date(transaction.date as Date);
-  const dateStr = date.toLocaleDateString("pt-BR");
-  const timeStr = date.toLocaleTimeString("pt-BR", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const dateStr = formatCivilDate(transaction.dateCivil);
 
   // Build description line
   const desc = transaction.customerName
@@ -132,7 +128,7 @@ const TransactionCard: React.FC<TransactionCardProps> = ({
             {desc}
           </div>
           <div className={styles.meta}>
-            {dateStr} · {timeStr}
+            {dateStr} · {PAYMENT_METHOD_LABELS[transaction.paymentMethod]}
             {transaction.items?.length
               ? ` · ${transaction.items.length} ${
                   transaction.items.length === 1 ? "item" : "itens"
@@ -153,11 +149,11 @@ const TransactionCard: React.FC<TransactionCardProps> = ({
           <div>
             <div className={`${styles.amount} ${amountClass}`}>
               {cfg.sign < 0 && "− "}
-              {formatCurrency(transaction.value)}
+              {formatCurrency(transaction.valueCents)}
             </div>
-            {transaction.discount && transaction.discount > 0 ? (
+            {transaction.discountCents && transaction.discountCents > 0 ? (
               <div className={styles.discount}>
-                -{formatCurrency(transaction.discount)} desc.
+                -{formatCurrency(transaction.discountCents)} desc.
               </div>
             ) : null}
             {transaction.type === "credit_sale" && transaction.markupApplied ? (

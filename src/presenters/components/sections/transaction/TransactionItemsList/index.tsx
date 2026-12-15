@@ -11,7 +11,10 @@ interface TransactionItemsListProps {
   transactionType: "sale" | "purchase" | "aporte";
   onUpdateQuantity: (index: number, newQty: number) => void;
   onRemoveItem: (index: number) => void;
+  /** Mantido por compatibilidade; os preços exibidos são os da base (sem acréscimo). */
   applyCreditMarkup?: boolean;
+  /** Quantidades já reservadas pela transação em edição, por produto. */
+  reservedQuantities?: Map<string, number>;
 }
 
 export const TransactionItemsList: React.FC<TransactionItemsListProps> = ({
@@ -20,10 +23,9 @@ export const TransactionItemsList: React.FC<TransactionItemsListProps> = ({
   transactionType,
   onUpdateQuantity,
   onRemoveItem,
-  applyCreditMarkup = false,
+  reservedQuantities,
 }) => {
   const getProduct = (id: string) => products.find((p) => p.id === id);
-  const markupFactor = applyCreditMarkup ? 1.1 : 1;
 
   const changeQty = (idx: number, delta: number) => {
     const newQty = items[idx].quantity + delta;
@@ -31,8 +33,8 @@ export const TransactionItemsList: React.FC<TransactionItemsListProps> = ({
     else onUpdateQuantity(idx, newQty);
   };
 
-  const subtotal = items.reduce(
-    (s, i) => s + i.quantity * i.unitPrice * markupFactor, // 👈 ajustado
+  const subtotalCents = items.reduce(
+    (s, i) => s + i.quantity * i.unitPriceCents,
     0
   );
   const totalQty = items.reduce((s, i) => s + i.quantity, 0);
@@ -47,19 +49,18 @@ export const TransactionItemsList: React.FC<TransactionItemsListProps> = ({
           unid.
         </span>
         <span className={styles.headerSubtotal}>
-          {formatCurrency(subtotal)}
+          {formatCurrency(subtotalCents)}
         </span>
       </div>
 
       <div className={styles.list}>
         {items.map((item, i) => {
           const product = getProduct(item.productId);
-          const displayUnitPrice = item.unitPrice * markupFactor;
-          const lineTotal = item.quantity * displayUnitPrice;
+          const lineTotalCents = item.quantity * item.unitPriceCents;
+          const reserved = reservedQuantities?.get(item.productId) ?? 0;
+          const available = (product?.stock ?? 0) + reserved;
           const stockOk =
-            transactionType !== "sale" ||
-            !product ||
-            (product.stock ?? 0) >= item.quantity;
+            transactionType !== "sale" || !product || available >= item.quantity;
 
           return (
             <div
@@ -70,7 +71,7 @@ export const TransactionItemsList: React.FC<TransactionItemsListProps> = ({
               <div className={styles.info}>
                 <div className={styles.name}>{item.name}</div>
                 <div className={styles.meta}>
-                  {formatCurrency(displayUnitPrice)}/un
+                  {formatCurrency(item.unitPriceCents)}/un
                   {product && (
                     <span
                       className={`${styles.stock} ${
@@ -79,8 +80,8 @@ export const TransactionItemsList: React.FC<TransactionItemsListProps> = ({
                     >
                       ·{" "}
                       {!stockOk
-                        ? `⚠️ Estoque: ${product.stock}`
-                        : `Estoque: ${product.stock}`}
+                        ? `⚠️ Estoque: ${available}`
+                        : `Estoque: ${available}`}
                     </span>
                   )}
                 </div>
@@ -118,7 +119,7 @@ export const TransactionItemsList: React.FC<TransactionItemsListProps> = ({
               </div>
 
               {/* Line total */}
-              <div className={styles.total}>{formatCurrency(lineTotal)}</div>
+              <div className={styles.total}>{formatCurrency(lineTotalCents)}</div>
 
               {/* Remove */}
               <button
