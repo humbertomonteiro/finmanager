@@ -7,6 +7,7 @@ import type { ICreditPaymentRepository } from "../interfaces/CreditPaymentReposi
 import type { IFiadoChargeRepository } from "../interfaces/FiadoChargeRepositoryInterface";
 import type { IOrderRepository } from "../interfaces/OrderRepositoryInterface";
 import type { ISettingsRepository } from "../interfaces/SettingsRepositoryInterface";
+import type { ICashClosingRepository } from "../interfaces/CashClosingRepositoryInterface";
 
 export type ResetType =
   | "full" // Apaga tudo (produtos + transações + clientes + categorias + fiado + configurações)
@@ -23,7 +24,8 @@ export class ResetSystemUsecase {
     private readonly creditPaymentRepository?: ICreditPaymentRepository,
     private readonly fiadoChargeRepository?: IFiadoChargeRepository,
     private readonly settingsRepository?: ISettingsRepository,
-    private readonly orderRepository?: IOrderRepository
+    private readonly orderRepository?: IOrderRepository,
+    private readonly cashClosingRepository?: ICashClosingRepository
   ) {}
 
   async execute(resetType: ResetType): Promise<void> {
@@ -62,6 +64,10 @@ export class ResetSystemUsecase {
    * do dia a dia); no reset, tudo sai junto, depois de backup e senha.
    */
   private async deleteAllTransactions(): Promise<void> {
+    // Fechamentos e a trava saem primeiro: sem a trava, as exclusões
+    // dos lançamentos de dias fechados passam (o reset já exige backup
+    // e senha antes de chegar aqui).
+    await this.cashClosingRepository?.deleteAllForOwner();
     await this.creditPaymentRepository?.deleteAllForOwner();
     await this.fiadoChargeRepository?.deleteAllForOwner();
     await this.orderRepository?.deleteAllForOwner();

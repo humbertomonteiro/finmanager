@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   getDocsFromCache,
   onSnapshot,
@@ -15,7 +16,6 @@ import {
 import { db } from "../config/firebaseConfig";
 import {
   CreditPayment,
-  isReceiptPaymentMethod,
   type CreditPaymentAllocation,
 } from "../../domain/entities/CreditPayment";
 import {
@@ -33,68 +33,56 @@ import {
   saleDescription,
 } from "../../domain/services/fiado";
 import {
-  assertNoUndefined,
+  moneyChange,
+  textChange,
+  withCreditPaymentChange,
+  withTransactionChanges,
+  type CorrectionInput,
+} from "../../domain/services/cashClosing";
+import {
+  buildCorrectionPlan,
+  guardLock,
+  loadCashEntries,
+  readCorrectionPlan,
+  writeCorrectionPlan,
+  type CorrectionPlan,
+} from "./cashClosingLock";
+import {
+  creditPaymentFromFirestore,
+  creditPaymentToFirestore,
   transactionFromFirestore,
   transactionToFirestore,
+  type LockWriteMeta,
 } from "./moneyMapping";
-import { assertOwned, parseDateValue, requireUid, type UidProvider } from "./owner";
+import { assertOwned, requireUid, type UidProvider } from "./owner";
 
-export function creditPaymentFromFirestore(
-  data: Record<string, unknown>,
-  id: string
-): CreditPayment {
-  const rawAllocations = Array.isArray(data.allocations) ? data.allocations : [];
-  return new CreditPayment({
-    id,
-    userId: typeof data.userId === "string" ? data.userId : undefined,
-    customerId: typeof data.customerId === "string" ? data.customerId : undefined,
-    customerName: String(data.customerName ?? ""),
-    amountCents: typeof data.amountCents === "number" ? data.amountCents : 0,
-    date: typeof data.date === "string" ? data.date : "",
-    paymentMethod: isReceiptPaymentMethod(data.paymentMethod)
-      ? data.paymentMethod
-      : "outro",
-    allocations: rawAllocations.map((raw) => {
-      const item = (raw ?? {}) as Record<string, unknown>;
-      return {
-        transactionId: String(item.transactionId ?? ""),
-        amountCents: typeof item.amountCents === "number" ? item.amountCents : 0,
-        description: String(item.description ?? ""),
-        remainingAfterCents:
-          typeof item.remainingAfterCents === "number" ? item.remainingAfterCents : 0,
-      };
-    }),
-    remainingAfterCents:
-      typeof data.remainingAfterCents === "number" ? data.remainingAfterCents : 0,
-    status: data.status === "reversed" ? "reversed" : "active",
-    createdAt: parseDateValue(data.createdAt),
-    updatedAt: parseDateValue(data.updatedAt),
-    reversedAt:
-      data.reversedAt !== undefined ? parseDateValue(data.reversedAt) : undefined,
+export { creditPaymentFromFirestore, creditPaymentToFirestore };
+
+const CORRECTION_RETRY_MESSAGE =
+  "Os saldos mudaram enquanto a correção era preparada. Confira e tente de novo.";
+
+function saleAfterPayment(
+  sale: Transaction,
+  amountCents: number,
+  paymentId: string,
+  dateCivil: string,
+  paymentMethod: PaymentMethod
+): Transaction {
+  const newPaidAmount = sale.paidAmountCents + amountCents;
+  const fullyPaid = newPaidAmount >= sale.valueCents;
+  const lastPaymentAt =
+    sale.lastPaymentAtCivil && sale.lastPaymentAtCivil > dateCivil
+      ? sale.lastPaymentAtCivil
+      : dateCivil;
+  return new Transaction({
+    ...sale.toDTO(),
+    paidAmountCents: newPaidAmount,
+    isPaid: fullyPaid,
+    paidAt: fullyPaid ? lastPaymentAt : undefined,
+    lastPaymentAt,
+    paymentMethod,
+    creditPaymentIds: [...sale.creditPaymentIds, paymentId],
   });
-}
-
-export function creditPaymentToFirestore(
-  payment: CreditPayment,
-  uid: string
-): Record<string, unknown> {
-  const dto = payment.toDTO();
-  const payload: Record<string, unknown> = {
-    userId: uid,
-    customerName: dto.customerName,
-    amountCents: dto.amountCents,
-    date: dto.date,
-    paymentMethod: dto.paymentMethod,
-    allocations: dto.allocations.map((allocation) => ({ ...allocation })),
-    remainingAfterCents: dto.remainingAfterCents,
-    status: dto.status,
-    createdAt: dto.createdAt ? dto.createdAt.toISOString() : new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  };
-  if (dto.customerId !== undefined) payload.customerId = dto.customerId;
-  if (dto.reversedAt !== undefined) payload.reversedAt = dto.reversedAt.toISOString();
-  assertNoUndefined(payload, "creditPayment");
-  return payload;
 }
 
 function matchesCustomer(
@@ -210,6 +198,71 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
     }
 
     const paymentRef = doc(collection(db, this.collectionName));
+
+    // A trava olha a data do recebimento: pagamento em dia aberto pode
+    // baixar o saldo de uma venda de dia fechado (só alocação, sem
+    // mover o caixa daquele dia). Pagamento datado em dia fechado é
+    // correção, com motivo.
+    const guard = await guardLock(uid, [input.dateCivil], input.correction);
+    let plan: CorrectionPlan | null = null;
+    let simulatedAllocations: CreditPaymentAllocation[] | null = null;
+    if (guard.locked) {
+      const entries = await loadCashEntries(uid);
+      const simPlan = allocatePayment(candidates, input.amountCents);
+      simulatedAllocations = simPlan.map((step) => ({
+        transactionId: step.transaction.id!,
+        amountCents: step.amountCents,
+        description: saleDescription(step.transaction),
+        remainingAfterCents: step.remainingAfterCents,
+      }));
+      const totalOpenBefore = candidates.reduce(
+        (sum, t) => sum + t.remainingCents,
+        0
+      );
+      const simulatedPayment = new CreditPayment({
+        id: paymentRef.id,
+        userId: uid,
+        customerId: input.customerId,
+        customerName: input.customerName,
+        amountCents: input.amountCents,
+        date: input.dateCivil,
+        paymentMethod: input.paymentMethod,
+        allocations: simulatedAllocations,
+        remainingAfterCents: totalOpenBefore - input.amountCents,
+        status: "active",
+      });
+      const simulatedSales = simPlan.map((step) =>
+        saleAfterPayment(
+          step.transaction,
+          step.amountCents,
+          paymentRef.id,
+          input.dateCivil,
+          input.paymentMethod as PaymentMethod
+        )
+      );
+      plan = buildCorrectionPlan(uid, guard.state, {
+        reason: guard.reason!,
+        action: "pagamento_fiado_registrado",
+        summary: `Fiado recebido de ${input.customerName}`,
+        changes: [
+          moneyChange("Fiado recebido", null, input.amountCents),
+          textChange("Cliente", null, input.customerName),
+        ],
+        affectedDates: [input.dateCivil],
+        targets: [
+          { collection: this.collectionName, id: paymentRef.id },
+          ...simulatedSales.map((sale) => ({
+            collection: this.transactionsCollection,
+            id: sale.id!,
+          })),
+        ],
+        entriesAfter: withCreditPaymentChange(
+          withTransactionChanges(entries, simulatedSales),
+          simulatedPayment
+        ),
+      });
+    }
+
     return runTransaction(db as Firestore, async (firestoreTx) => {
       const snaps = await Promise.all(
         candidates.map((sale) =>
@@ -224,8 +277,8 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
         return transactionFromFirestore(snap.data(), candidates[index].id!);
       });
       const openSales = sales.filter(isOpenCredit);
-      const plan = allocatePayment(openSales, input.amountCents);
-      for (const step of plan) {
+      const allocationPlan = allocatePayment(openSales, input.amountCents);
+      for (const step of allocationPlan) {
         if (input.dateCivil < step.transaction.dateCivil) {
           throw new Error(
             "A data do pagamento não pode ser anterior à data da venda."
@@ -236,12 +289,24 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
         (sum, t) => sum + t.remainingCents,
         0
       );
-      const allocations: CreditPaymentAllocation[] = plan.map((step) => ({
+      const allocations: CreditPaymentAllocation[] = allocationPlan.map((step) => ({
         transactionId: step.transaction.id!,
         amountCents: step.amountCents,
         description: saleDescription(step.transaction),
         remainingAfterCents: step.remainingAfterCents,
       }));
+      if (plan) {
+        const sameAllocation =
+          simulatedAllocations !== null &&
+          simulatedAllocations.length === allocations.length &&
+          simulatedAllocations.every(
+            (sim, index) =>
+              sim.transactionId === allocations[index].transactionId &&
+              sim.amountCents === allocations[index].amountCents
+          );
+        if (!sameAllocation) throw new Error(CORRECTION_RETRY_MESSAGE);
+        await readCorrectionPlan(firestoreTx, uid, plan);
+      }
       const payment = new CreditPayment({
         id: paymentRef.id,
         userId: uid,
@@ -255,36 +320,126 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
         status: "active",
       });
 
-      firestoreTx.set(paymentRef, creditPaymentToFirestore(payment, uid));
-      for (const step of plan) {
-        const sale = step.transaction;
-        const newPaidAmount = sale.paidAmountCents + step.amountCents;
-        const fullyPaid = newPaidAmount >= sale.valueCents;
-        const lastPaymentAt =
-          sale.lastPaymentAtCivil && sale.lastPaymentAtCivil > input.dateCivil
-            ? sale.lastPaymentAtCivil
-            : input.dateCivil;
-        const updated = new Transaction({
-          ...sale.toDTO(),
-          paidAmountCents: newPaidAmount,
-          isPaid: fullyPaid,
-          paidAt: fullyPaid ? lastPaymentAt : undefined,
-          lastPaymentAt,
-          paymentMethod: input.paymentMethod as PaymentMethod,
-          creditPaymentIds: [...sale.creditPaymentIds, paymentRef.id],
-        });
+      const paymentMeta: LockWriteMeta | undefined = plan
+        ? { correctionId: plan.correctionId }
+        : undefined;
+      const saleMeta: LockWriteMeta = plan
+        ? { correctionId: plan.correctionId }
+        : {
+            cashMovementDate: input.dateCivil,
+            cashMovementPaymentId: paymentRef.id,
+          };
+      firestoreTx.set(paymentRef, creditPaymentToFirestore(payment, uid, paymentMeta));
+      for (const step of allocationPlan) {
+        const updated = saleAfterPayment(
+          step.transaction,
+          step.amountCents,
+          paymentRef.id,
+          input.dateCivil,
+          input.paymentMethod as PaymentMethod
+        );
         firestoreTx.set(
-          doc(db, this.transactionsCollection, sale.id!),
-          transactionToFirestore(updated, uid)
+          doc(db, this.transactionsCollection, step.transaction.id!),
+          transactionToFirestore(updated, uid, saleMeta)
         );
       }
+      if (plan) writeCorrectionPlan(firestoreTx, plan);
       return payment;
     });
   }
 
-  async undoPayment(paymentId: string): Promise<CreditPayment> {
+  async undoPayment(
+    paymentId: string,
+    correction?: CorrectionInput
+  ): Promise<CreditPayment> {
     const uid = requireUid(this.getUid);
     const paymentRef = doc(db, this.collectionName, paymentId);
+
+    const preSnap = await getDoc(paymentRef);
+    if (!preSnap.exists()) throw new Error("Pagamento não encontrado.");
+    assertOwned(preSnap.data(), uid);
+    const prePayment = creditPaymentFromFirestore(preSnap.data(), paymentId);
+    if (!prePayment.isActive) {
+      throw new Error("Este pagamento já foi desfeito.");
+    }
+
+    // Desfazer move o caixa da data do pagamento: se ela está fechada,
+    // é correção com motivo. Se está aberta, as vendas antigas só
+    // voltam de saldo (alocação).
+    const guard = await guardLock(uid, [prePayment.dateCivil], correction);
+    let plan: CorrectionPlan | null = null;
+    if (guard.locked) {
+      const entries = await loadCashEntries(uid);
+      const reversed = new CreditPayment(prePayment.toDTO());
+      reversed.markReversed();
+      const otherPayments = entries.creditPayments.filter(
+        (p) => p.isActive && p.id !== paymentId
+      );
+      const restoredSales: Transaction[] = [];
+      for (const allocation of prePayment.allocations) {
+        const sale = entries.transactions.find(
+          (t) => t.id === allocation.transactionId
+        );
+        if (!sale) throw new Error("Uma das vendas do pagamento não foi encontrada.");
+        const newPaidAmount = sale.paidAmountCents - allocation.amountCents;
+        if (newPaidAmount < 0) {
+          throw new Error(
+            "O saldo da venda não confere com este pagamento. Confira o histórico antes de desfazer."
+          );
+        }
+        const remainingPayments = otherPayments.filter((p) =>
+          p.allocations.some((a) => a.transactionId === sale.id)
+        );
+        const latestRemaining = remainingPayments
+          .map((p) => p.dateCivil)
+          .sort()
+          .at(-1);
+        const fullyPaid = newPaidAmount >= sale.valueCents && sale.valueCents > 0;
+        const lastPaymentAt =
+          newPaidAmount > 0
+            ? latestRemaining ?? sale.lastPaymentAtCivil ?? sale.paidAtCivil
+            : undefined;
+        const latestMethod = remainingPayments
+          .filter((p) => p.dateCivil === latestRemaining)
+          .at(-1)?.paymentMethod;
+        restoredSales.push(
+          new Transaction({
+            ...sale.toDTO(),
+            paidAmountCents: newPaidAmount,
+            isPaid: fullyPaid,
+            paidAt: fullyPaid ? lastPaymentAt : undefined,
+            lastPaymentAt,
+            paymentMethod:
+              newPaidAmount === 0
+                ? "fiado"
+                : (latestMethod ?? sale.paymentMethod),
+            creditPaymentIds: sale.creditPaymentIds.filter((id) => id !== paymentId),
+          })
+        );
+      }
+      plan = buildCorrectionPlan(uid, guard.state, {
+        reason: guard.reason!,
+        action: "pagamento_fiado_desfeito",
+        summary: `Pagamento de fiado desfeito (${prePayment.customerName})`,
+        changes: [
+          moneyChange("Fiado recebido", prePayment.amountCents, null),
+          textChange("Cliente", prePayment.customerName, null),
+        ],
+        affectedDates: [prePayment.dateCivil],
+        targets: [
+          { collection: this.collectionName, id: paymentId },
+          ...restoredSales.map((sale) => ({
+            collection: this.transactionsCollection,
+            id: sale.id!,
+          })),
+        ],
+        entriesAfter: withCreditPaymentChange(
+          withTransactionChanges(entries, restoredSales),
+          reversed
+        ),
+      });
+    }
+
     return runTransaction(db as Firestore, async (firestoreTx) => {
       const paymentSnap = await firestoreTx.get(paymentRef);
       if (!paymentSnap.exists()) throw new Error("Pagamento não encontrado.");
@@ -331,6 +486,17 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
         })
         .filter((p) => p.isActive);
 
+      if (plan) await readCorrectionPlan(firestoreTx, uid, plan);
+      const paymentMeta: LockWriteMeta | undefined = plan
+        ? { correctionId: plan.correctionId }
+        : undefined;
+      const saleMeta: LockWriteMeta = plan
+        ? { correctionId: plan.correctionId }
+        : {
+            cashMovementDate: payment.dateCivil,
+            cashMovementPaymentId: paymentId,
+          };
+
       sales.forEach((sale, index) => {
         const allocation = payment.allocations[index];
         const newPaidAmount = sale.paidAmountCents - allocation.amountCents;
@@ -368,12 +534,16 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
         });
         firestoreTx.set(
           doc(db, this.transactionsCollection, sale.id!),
-          transactionToFirestore(updated, uid)
+          transactionToFirestore(updated, uid, saleMeta)
         );
       });
 
       payment.markReversed();
-      firestoreTx.set(paymentRef, creditPaymentToFirestore(payment, uid));
+      firestoreTx.set(
+        paymentRef,
+        creditPaymentToFirestore(payment, uid, paymentMeta)
+      );
+      if (plan) writeCorrectionPlan(firestoreTx, plan);
       return payment;
     });
   }

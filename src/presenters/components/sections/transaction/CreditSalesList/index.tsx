@@ -2,6 +2,12 @@
 import { useMemo, useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useTransaction } from "../../../../contexts/TransactionContext";
+import { useClosing } from "../../../../contexts/ClosingContext";
+import {
+  CorrectionReasonField,
+  CorrectionReasonModal,
+  type CorrectionModalRequest,
+} from "../../closing/CorrectionReason";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { useSettings } from "../../../../contexts/SettingsContext";
 import { PAYMENT_METHOD_LABELS, type PaymentMethod } from "../../../../../domain/entities/Transaction";
@@ -66,6 +72,7 @@ export const CreditSalesList: React.FC = () => {
   } = useTransaction();
   const { customers } = useCustomer();
   const { settings } = useSettings();
+  const { isLocked, lockingClosing, fetchClosings } = useClosing();
 
   const today = todayCivilDate();
   const [tab, setTab] = useState<FiadoTab>("open");
@@ -75,6 +82,9 @@ export const CreditSalesList: React.FC = () => {
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentDate, setPaymentDate] = useState(today);
   const [paymentMethod, setPaymentMethod] = useState<ReceiptPaymentMethod>("pix");
+  const [paymentCorrectionReason, setPaymentCorrectionReason] = useState("");
+  const [correctionModal, setCorrectionModal] =
+    useState<CorrectionModalRequest | null>(null);
   const [receiptPayment, setReceiptPayment] = useState<CreditPayment | null>(null);
   const [dueEdits, setDueEdits] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -144,6 +154,7 @@ export const CreditSalesList: React.FC = () => {
     setPaymentAmount(moneyCentsToInput(group.totalRemainingCents));
     setPaymentDate(today);
     setPaymentMethod("pix");
+    setPaymentCorrectionReason("");
     setFeedback(null);
   };
 
@@ -152,13 +163,23 @@ export const CreditSalesList: React.FC = () => {
     setFeedback(null);
     try {
       const amountCents = parseMoneyToCents(paymentAmount);
+      const locked = isLocked(paymentDate);
+      if (locked && paymentCorrectionReason.trim().length < 3) {
+        throw new Error(
+          "Este recebimento é de um dia fechado: escreva o motivo da correção para registrar."
+        );
+      }
       const payment = await registerFiadoPayment({
         customerId: group.customerId,
         customerName: group.customerName,
         amountCents,
         dateCivil: paymentDate,
         paymentMethod,
+        correction: locked
+          ? { reason: paymentCorrectionReason.trim() }
+          : undefined,
       });
+      if (locked) await fetchClosings();
       setPaymentKey(null);
       setReceiptPayment(payment);
       setFeedback({
@@ -176,6 +197,23 @@ export const CreditSalesList: React.FC = () => {
   };
 
   const handleUndoPayment = async (payment: CreditPayment) => {
+    if (isLocked(payment.dateCivil)) {
+      setCorrectionModal({
+        title: "Desfazer pagamento de dia fechado",
+        description: `O recebimento de ${formatCurrency(payment.amountCents)} de ${payment.customerName} é de ${formatCivilDate(payment.dateCivil)}, um dia fechado. Desfazer é uma correção registrada no fechamento.`,
+        confirmLabel: "Desfazer com correção",
+        onConfirm: async (reason) => {
+          await undoFiadoPayment(payment.id!, { reason });
+          await fetchClosings();
+          if (receiptPayment?.id === payment.id) setReceiptPayment(null);
+          setFeedback({
+            message: "Pagamento desfeito e fechamento recalculado.",
+            ok: true,
+          });
+        },
+      });
+      return;
+    }
     if (
       !confirm(
         `Desfazer o pagamento de ${formatCurrency(payment.amountCents)} de ${payment.customerName}? Os saldos voltam ao que eram.`
@@ -198,6 +236,25 @@ export const CreditSalesList: React.FC = () => {
   const handleSaveDueDate = async (saleId: string) => {
     const due = dueEdits[saleId];
     if (!due) return;
+    const sale = transactions.find((t) => t.id === saleId);
+    if (sale && isLocked(sale.dateCivil)) {
+      setCorrectionModal({
+        title: "Alterar vencimento em dia fechado",
+        description: `Esta venda é de ${formatCivilDate(sale.dateCivil)}, um dia fechado. Alterar o vencimento é uma correção registrada no fechamento.`,
+        confirmLabel: "Salvar com correção",
+        onConfirm: async (reason) => {
+          await updateFiadoDueDate(saleId, due, { reason });
+          await fetchClosings();
+          setDueEdits((prev) => {
+            const next = { ...prev };
+            delete next[saleId];
+            return next;
+          });
+          setFeedback({ message: "Vencimento atualizado.", ok: true });
+        },
+      });
+      return;
+    }
     setBusy(`due-${saleId}`);
     try {
       await updateFiadoDueDate(saleId, due);
@@ -577,6 +634,15 @@ export const CreditSalesList: React.FC = () => {
                         </select>
                       </div>
                     </div>
+                    {isLocked(paymentDate) && (
+                      <CorrectionReasonField
+                        lockedDateCivil={paymentDate}
+                        closingDateCivil={lockingClosing(paymentDate)?.dateCivil}
+                        value={paymentCorrectionReason}
+                        onChange={setPaymentCorrectionReason}
+                        id={`pay-correction-${group.key}`}
+                      />
+                    )}
                     {allocationPreview && (
                       <div className={styles.allocationPreview}>
                         <strong>Como o pagamento será aplicado (mais antiga primeiro):</strong>
@@ -742,6 +808,12 @@ export const CreditSalesList: React.FC = () => {
             );
           })}
         </div>
+      )}
+      {correctionModal && (
+        <CorrectionReasonModal
+          request={correctionModal}
+          onClose={() => setCorrectionModal(null)}
+        />
       )}
     </div>
   );

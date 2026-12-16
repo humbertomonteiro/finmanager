@@ -3,6 +3,7 @@ import type {
   ProductPriceUpdate,
 } from "../interfaces/TransactionRepositoryInterface";
 import { Transaction, mergeTransactionEdit } from "../entities/Transaction";
+import type { CorrectionInput } from "../services/cashClosing";
 
 /**
  * Edição de transação sem corromper o registro:
@@ -18,7 +19,8 @@ export class UpdateTransactionUsecase {
 
   async execute(
     edited: Transaction,
-    priceUpdates: ProductPriceUpdate[] = []
+    priceUpdates: ProductPriceUpdate[] = [],
+    correction?: CorrectionInput
   ): Promise<void> {
     if (!edited.id) throw new Error("Transação sem identificação.");
     const original = await this.transactionRepository.getById(edited.id);
@@ -30,9 +32,13 @@ export class UpdateTransactionUsecase {
     }
 
     if (merged.affectsStock) {
-      await this.transactionRepository.updateWithStock(merged, priceUpdates);
+      await this.transactionRepository.updateWithStock(
+        merged,
+        priceUpdates,
+        correction
+      );
       return;
     }
-    await this.transactionRepository.update(merged);
+    await this.transactionRepository.update(merged, correction);
   }
 }

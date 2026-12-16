@@ -3,13 +3,15 @@ import type {
   ProductPriceUpdate,
 } from "../interfaces/TransactionRepositoryInterface";
 import { Transaction, TRANSACTION_TYPES } from "../entities/Transaction";
+import type { CorrectionInput } from "../services/cashClosing";
 
 export class CreateTransactionUsecase {
   constructor(private readonly transactionRepository: ITransactionRepository) {}
 
   async execute(
     transaction: Transaction,
-    priceUpdates: ProductPriceUpdate[] = []
+    priceUpdates: ProductPriceUpdate[] = [],
+    correction?: CorrectionInput
   ): Promise<string> {
     if (!TRANSACTION_TYPES.includes(transaction.type)) {
       throw new Error("Tipo de transação inválido.");
@@ -26,9 +28,13 @@ export class CreateTransactionUsecase {
     if (transaction.affectsStock) {
       // Venda, fiado e compra: estoque (e preços da compra) mudam na
       // mesma transação do Firestore que grava o lançamento.
-      return this.transactionRepository.createWithStock(transaction, priceUpdates);
+      return this.transactionRepository.createWithStock(
+        transaction,
+        priceUpdates,
+        correction
+      );
     }
 
-    return this.transactionRepository.save(transaction);
+    return this.transactionRepository.save(transaction, correction);
   }
 }

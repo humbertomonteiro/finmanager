@@ -8,7 +8,6 @@ import {
   orderBy,
   query,
   where,
-  setDoc,
   deleteDoc,
   runTransaction,
   type DocumentReference,
@@ -41,17 +40,48 @@ import {
   normalizeNameKey,
   saleDescription,
 } from "../../domain/services/fiado";
-import { creditPaymentToFirestore } from "./FirebaseCreditPaymentRepository";
 import {
+  describeTransactionChange,
+  moneyChange,
+  textChange,
+  withCreditPaymentChange,
+  withTransactionChange,
+  type CorrectionInput,
+} from "../../domain/services/cashClosing";
+import {
+  buildCorrectionPlan,
+  guardLock,
+  loadCashEntries,
+  readCorrectionPlan,
+  writeCorrectionPlan,
+  type CorrectionPlan,
+} from "./cashClosingLock";
+import {
+  creditPaymentToFirestore,
   productFromFirestore,
   productToFirestore,
   transactionFromFirestore,
   transactionToFirestore,
+  type LockWriteMeta,
 } from "./moneyMapping";
 
 interface LoadedProduct {
   ref: DocumentReference;
   product: Product;
+}
+
+const CORRECTION_RETRY_MESSAGE =
+  "Os dados mudaram enquanto a correção era preparada. Confira e tente de novo.";
+
+function correctionMeta(plan: CorrectionPlan | null): LockWriteMeta | undefined {
+  return plan ? { correctionId: plan.correctionId } : undefined;
+}
+
+function transactionSummary(transaction: Transaction): string {
+  const description = transaction.description?.trim();
+  return description && description.length > 0
+    ? description
+    : saleDescription(transaction);
 }
 
 export class TransactionRepository implements ITransactionRepository {
@@ -70,18 +100,57 @@ export class TransactionRepository implements ITransactionRepository {
       : doc(collection(db, this.collectionName));
   }
 
-  async save(transaction: Transaction) {
+  async save(transaction: Transaction, correction?: CorrectionInput) {
     const uid = requireUid(this.getUid);
     if (transaction.userId && transaction.userId !== uid) {
       throw new Error("Não é possível salvar uma transação de outra conta.");
     }
     try {
       const docRef = this.transactionRef(transaction.id);
+      const prepared = new Transaction({
+        ...transaction.toDTO(),
+        id: docRef.id,
+      });
+      let existing: Transaction | null = null;
       if (transaction.id) {
         const snap = await getDoc(docRef);
-        if (snap.exists()) assertOwned(snap.data(), uid);
+        if (snap.exists()) {
+          assertOwned(snap.data(), uid);
+          existing = transactionFromFirestore(snap.data(), docRef.id);
+        }
       }
-      await setDoc(docRef, transactionToFirestore(transaction, uid));
+      const affectedDates = existing
+        ? [existing.dateCivil, prepared.dateCivil]
+        : [prepared.dateCivil];
+      const guard = await guardLock(uid, affectedDates, correction);
+      let plan: CorrectionPlan | null = null;
+      if (guard.locked) {
+        const entries = await loadCashEntries(uid);
+        plan = buildCorrectionPlan(uid, guard.state, {
+          reason: guard.reason!,
+          action: existing ? "lancamento_editado" : "lancamento_criado",
+          summary: `${existing ? "Lançamento editado" : "Lançamento criado"}: ${transactionSummary(prepared)}`,
+          changes: describeTransactionChange(existing, prepared),
+          affectedDates,
+          targets: [{ collection: this.collectionName, id: docRef.id }],
+          entriesAfter: withTransactionChange(entries, prepared),
+        });
+      }
+      await runTransaction(db as Firestore, async (firestoreTx) => {
+        if (transaction.id) {
+          const snap = await firestoreTx.get(docRef);
+          if (snap.exists()) assertOwned(snap.data(), uid);
+          if (plan && snap.exists() !== (existing !== null)) {
+            throw new Error(CORRECTION_RETRY_MESSAGE);
+          }
+        }
+        if (plan) await readCorrectionPlan(firestoreTx, uid, plan);
+        firestoreTx.set(
+          docRef,
+          transactionToFirestore(prepared, uid, correctionMeta(plan))
+        );
+        if (plan) writeCorrectionPlan(firestoreTx, plan);
+      });
       return docRef.id;
     } catch (error) {
       console.error("Erro ao criar transação:", error);
@@ -202,7 +271,10 @@ export class TransactionRepository implements ITransactionRepository {
     return unsubscribe;
   }
 
-  async update(transaction: Transaction): Promise<void> {
+  async update(
+    transaction: Transaction,
+    correction?: CorrectionInput
+  ): Promise<void> {
     const uid = requireUid(this.getUid);
     try {
       if (!transaction.id) throw new Error("Transação sem identificação.");
@@ -213,7 +285,42 @@ export class TransactionRepository implements ITransactionRepository {
       const snap = await getDoc(docRef);
       if (!snap.exists()) throw new Error("Transação não encontrada.");
       assertOwned(snap.data(), uid);
-      await setDoc(docRef, transactionToFirestore(transaction, uid));
+      const existing = transactionFromFirestore(snap.data(), transaction.id);
+      const affectedDates = [existing.dateCivil, transaction.dateCivil];
+      const guard = await guardLock(uid, affectedDates, correction);
+      let plan: CorrectionPlan | null = null;
+      if (guard.locked) {
+        const entries = await loadCashEntries(uid);
+        plan = buildCorrectionPlan(uid, guard.state, {
+          reason: guard.reason!,
+          action: "lancamento_editado",
+          summary: `Lançamento editado: ${transactionSummary(transaction)}`,
+          changes: describeTransactionChange(existing, transaction),
+          affectedDates,
+          targets: [{ collection: this.collectionName, id: transaction.id }],
+          entriesAfter: withTransactionChange(entries, transaction),
+        });
+      }
+      await runTransaction(db as Firestore, async (firestoreTx) => {
+        const current = await firestoreTx.get(docRef);
+        if (!current.exists()) throw new Error("Transação não encontrada.");
+        assertOwned(current.data(), uid);
+        if (plan) {
+          const currentTx = transactionFromFirestore(current.data(), transaction.id!);
+          if (
+            currentTx.valueCents !== existing.valueCents ||
+            currentTx.dateCivil !== existing.dateCivil
+          ) {
+            throw new Error(CORRECTION_RETRY_MESSAGE);
+          }
+          await readCorrectionPlan(firestoreTx, uid, plan);
+        }
+        firestoreTx.set(
+          docRef,
+          transactionToFirestore(transaction, uid, correctionMeta(plan))
+        );
+        if (plan) writeCorrectionPlan(firestoreTx, plan);
+      });
     } catch (error) {
       console.error(`Erro ao atualizar transação ${transaction.id}:`, error);
       throw error instanceof Error
@@ -226,7 +333,11 @@ export class TransactionRepository implements ITransactionRepository {
    * Quita o saldo restante desta venda registrando um pagamento de fiado
    * (o histórico e o caixa enxergam o recebimento como qualquer outro).
    */
-  async markAsPaid(id: string, paymentMethod: PaymentMethod = "pix"): Promise<void> {
+  async markAsPaid(
+    id: string,
+    paymentMethod: PaymentMethod = "pix",
+    correction?: CorrectionInput
+  ): Promise<void> {
     const uid = requireUid(this.getUid);
     const method = toReceiptPaymentMethod(paymentMethod);
     const docRef = doc(db, this.collectionName, id);
@@ -237,6 +348,9 @@ export class TransactionRepository implements ITransactionRepository {
     // escopada aos tipos fiado em vez de varrer a coleção inteira.
     const allTransactions = await this.getCreditTransactions();
     const target = allTransactions.find((t) => t.id === id);
+    if (target && target.userId && target.userId !== uid) {
+      assertOwned({ userId: target.userId }, uid);
+    }
     const customerOpenTotal = target
       ? allTransactions
           .filter(
@@ -250,6 +364,60 @@ export class TransactionRepository implements ITransactionRepository {
           )
           .reduce((sum, t) => sum + t.remainingCents, 0)
       : 0;
+    // O recebimento é de hoje: só trava se hoje já estiver fechado. A
+    // venda antiga só muda de saldo (alocação), sem mover o caixa dela.
+    const guard = await guardLock(uid, [today], correction);
+    let plan: CorrectionPlan | null = null;
+    if (guard.locked) {
+      if (!target) throw new Error("Transação não encontrada.");
+      const entries = await loadCashEntries(uid);
+      const simulatedPayment = new CreditPayment({
+        id: paymentRef.id,
+        userId: uid,
+        customerId: target.customerId,
+        customerName: target.customerName ?? "Cliente",
+        amountCents: target.remainingCents,
+        date: today,
+        paymentMethod: method,
+        allocations: [
+          {
+            transactionId: id,
+            amountCents: target.remainingCents,
+            description: saleDescription(target),
+            remainingAfterCents: 0,
+          },
+        ],
+        remainingAfterCents: Math.max(
+          customerOpenTotal - target.remainingCents,
+          0
+        ),
+        status: "active",
+      });
+      const simulatedSale = new Transaction(target.toDTO());
+      simulatedSale.markAsPaid(method, today);
+      const simulatedUpdated = new Transaction({
+        ...simulatedSale.toDTO(),
+        creditPaymentIds: [...simulatedSale.creditPaymentIds, paymentRef.id],
+      });
+      plan = buildCorrectionPlan(uid, guard.state, {
+        reason: guard.reason!,
+        action: "pagamento_fiado_registrado",
+        summary: `Fiado recebido de ${target.customerName ?? "cliente"}`,
+        changes: [
+          moneyChange("Fiado recebido", null, target.remainingCents),
+          textChange("Cliente", null, target.customerName ?? "Cliente"),
+        ],
+        affectedDates: [today],
+        targets: [
+          { collection: "creditPayments", id: paymentRef.id },
+          { collection: this.collectionName, id },
+        ],
+        entriesAfter: withCreditPaymentChange(
+          withTransactionChange(entries, simulatedUpdated),
+          simulatedPayment
+        ),
+      });
+    }
     try {
       await runTransaction(db as Firestore, async (firestoreTx) => {
         const snap = await firestoreTx.get(docRef);
@@ -265,6 +433,10 @@ export class TransactionRepository implements ITransactionRepository {
         if (today < transaction.dateCivil) {
           throw new Error("A data de recebimento não pode ser anterior à venda.");
         }
+        if (plan && transaction.remainingCents !== target?.remainingCents) {
+          throw new Error(CORRECTION_RETRY_MESSAGE);
+        }
+        if (plan) await readCorrectionPlan(firestoreTx, uid, plan);
         const payment = new CreditPayment({
           id: paymentRef.id,
           userId: uid,
@@ -292,8 +464,21 @@ export class TransactionRepository implements ITransactionRepository {
           ...transaction.toDTO(),
           creditPaymentIds: [...transaction.creditPaymentIds, paymentRef.id],
         });
-        firestoreTx.set(paymentRef, creditPaymentToFirestore(payment, uid));
-        firestoreTx.set(docRef, transactionToFirestore(updated, uid));
+        firestoreTx.set(
+          paymentRef,
+          creditPaymentToFirestore(payment, uid, correctionMeta(plan))
+        );
+        firestoreTx.set(
+          docRef,
+          transactionToFirestore(
+            updated,
+            uid,
+            plan
+              ? { correctionId: plan.correctionId }
+              : { cashMovementDate: today, cashMovementPaymentId: paymentRef.id }
+          )
+        );
+        if (plan) writeCorrectionPlan(firestoreTx, plan);
       });
     } catch (error) {
       console.error(`Erro ao marcar transação ${id} como paga:`, error);
@@ -303,9 +488,38 @@ export class TransactionRepository implements ITransactionRepository {
     }
   }
 
-  async updateDueDate(id: string, dueDateCivil: string): Promise<void> {
+  async updateDueDate(
+    id: string,
+    dueDateCivil: string,
+    correction?: CorrectionInput
+  ): Promise<void> {
     const uid = requireUid(this.getUid);
     const docRef = doc(db, this.collectionName, id);
+    const preSnap = await getDoc(docRef);
+    if (!preSnap.exists()) throw new Error("Transação não encontrada.");
+    assertOwned(preSnap.data(), uid);
+    const existing = transactionFromFirestore(preSnap.data(), id);
+    if (!existing.isCredit) {
+      throw new Error("Só fiado tem vencimento editável.");
+    }
+    const updatedSim = new Transaction({
+      ...existing.toDTO(),
+      dueDate: dueDateCivil,
+    });
+    const guard = await guardLock(uid, [existing.dateCivil], correction);
+    let plan: CorrectionPlan | null = null;
+    if (guard.locked) {
+      const entries = await loadCashEntries(uid);
+      plan = buildCorrectionPlan(uid, guard.state, {
+        reason: guard.reason!,
+        action: "vencimento_alterado",
+        summary: `Vencimento do fiado alterado: ${transactionSummary(existing)}`,
+        changes: describeTransactionChange(existing, updatedSim),
+        affectedDates: [existing.dateCivil],
+        targets: [{ collection: this.collectionName, id }],
+        entriesAfter: withTransactionChange(entries, updatedSim),
+      });
+    }
     await runTransaction(db as Firestore, async (firestoreTx) => {
       const snap = await firestoreTx.get(docRef);
       if (!snap.exists()) throw new Error("Transação não encontrada.");
@@ -314,15 +528,20 @@ export class TransactionRepository implements ITransactionRepository {
       if (!transaction.isCredit) {
         throw new Error("Só fiado tem vencimento editável.");
       }
+      if (plan) await readCorrectionPlan(firestoreTx, uid, plan);
       const updated = new Transaction({
         ...transaction.toDTO(),
         dueDate: dueDateCivil,
       });
-      firestoreTx.set(docRef, transactionToFirestore(updated, uid));
+      firestoreTx.set(
+        docRef,
+        transactionToFirestore(updated, uid, correctionMeta(plan))
+      );
+      if (plan) writeCorrectionPlan(firestoreTx, plan);
     });
   }
 
-  async delete(id: string): Promise<void> {
+  async delete(id: string, correction?: CorrectionInput): Promise<void> {
     const uid = requireUid(this.getUid);
     try {
       const docRef = doc(db, this.collectionName, id);
@@ -335,7 +554,34 @@ export class TransactionRepository implements ITransactionRepository {
           "Este fiado tem pagamento registrado. Desfaça o pagamento na tela de fiados antes de excluir a venda."
         );
       }
-      await deleteDoc(docRef);
+      const guard = await guardLock(uid, [transaction.dateCivil], correction);
+      let plan: CorrectionPlan | null = null;
+      if (guard.locked) {
+        const entries = await loadCashEntries(uid);
+        plan = buildCorrectionPlan(uid, guard.state, {
+          reason: guard.reason!,
+          action: "lancamento_excluido",
+          summary: `Lançamento excluído: ${transactionSummary(transaction)}`,
+          changes: describeTransactionChange(transaction, null),
+          affectedDates: [transaction.dateCivil],
+          targets: [{ collection: this.collectionName, id }],
+          entriesAfter: withTransactionChange(entries, null, id),
+        });
+      }
+      await runTransaction(db as Firestore, async (firestoreTx) => {
+        const current = await firestoreTx.get(docRef);
+        if (!current.exists()) return;
+        assertOwned(current.data(), uid);
+        const currentTx = transactionFromFirestore(current.data(), id);
+        if (currentTx.isCredit && currentTx.paidAmountCents > 0) {
+          throw new Error(
+            "Este fiado tem pagamento registrado. Desfaça o pagamento na tela de fiados antes de excluir a venda."
+          );
+        }
+        if (plan) await readCorrectionPlan(firestoreTx, uid, plan);
+        firestoreTx.delete(docRef);
+        if (plan) writeCorrectionPlan(firestoreTx, plan);
+      });
     } catch (error) {
       console.error(`Erro ao excluir transação ${id}:`, error);
       throw error instanceof Error
@@ -428,7 +674,8 @@ export class TransactionRepository implements ITransactionRepository {
 
   async createWithStock(
     transaction: Transaction,
-    priceUpdates: ProductPriceUpdate[] = []
+    priceUpdates: ProductPriceUpdate[] = [],
+    correction?: CorrectionInput
   ): Promise<string> {
     const uid = requireUid(this.getUid);
     if (transaction.userId && transaction.userId !== uid) {
@@ -439,6 +686,25 @@ export class TransactionRepository implements ITransactionRepository {
       ...transaction.items.map((item) => item.productId),
       ...priceUpdates.map((p) => p.productId),
     ];
+
+    const guard = await guardLock(uid, [transaction.dateCivil], correction);
+    let plan: CorrectionPlan | null = null;
+    if (guard.locked) {
+      const entries = await loadCashEntries(uid);
+      const simulated = new Transaction({
+        ...transaction.toDTO(),
+        id: docRef.id,
+      });
+      plan = buildCorrectionPlan(uid, guard.state, {
+        reason: guard.reason!,
+        action: "lancamento_criado",
+        summary: `Lançamento criado: ${transactionSummary(simulated)}`,
+        changes: describeTransactionChange(null, simulated),
+        affectedDates: [transaction.dateCivil],
+        targets: [{ collection: this.collectionName, id: docRef.id }],
+        entriesAfter: withTransactionChange(entries, simulated),
+      });
+    }
 
     return runTransaction(db as Firestore, async (firestoreTx) => {
       if (transaction.id) {
@@ -452,6 +718,7 @@ export class TransactionRepository implements ITransactionRepository {
         uid,
         productIds
       );
+      if (plan) await readCorrectionPlan(firestoreTx, uid, plan);
       const preparedItems = this.prepareItems(transaction, [], loaded);
       const prepared = new Transaction({
         ...transaction.toDTO(),
@@ -460,14 +727,19 @@ export class TransactionRepository implements ITransactionRepository {
       });
       const deltas = computeStockDeltas(prepared.type, [], preparedItems);
       this.writeStockAndPrices(firestoreTx, uid, loaded, deltas, priceUpdates);
-      firestoreTx.set(docRef, transactionToFirestore(prepared, uid));
+      firestoreTx.set(
+        docRef,
+        transactionToFirestore(prepared, uid, correctionMeta(plan))
+      );
+      if (plan) writeCorrectionPlan(firestoreTx, plan);
       return docRef.id;
     });
   }
 
   async updateWithStock(
     transaction: Transaction,
-    priceUpdates: ProductPriceUpdate[] = []
+    priceUpdates: ProductPriceUpdate[] = [],
+    correction?: CorrectionInput
   ): Promise<void> {
     const uid = requireUid(this.getUid);
     if (!transaction.id) throw new Error("Transação sem identificação.");
@@ -476,11 +748,39 @@ export class TransactionRepository implements ITransactionRepository {
     }
     const docRef = doc(db, this.collectionName, transaction.id);
 
+    const preSnap = await getDoc(docRef);
+    if (!preSnap.exists()) throw new Error("Transação não encontrada.");
+    assertOwned(preSnap.data(), uid);
+    const preOriginal = transactionFromFirestore(preSnap.data(), transaction.id);
+    const mergedSim = mergeTransactionEdit(preOriginal, transaction);
+    const affectedDates = [preOriginal.dateCivil, mergedSim.dateCivil];
+    const guard = await guardLock(uid, affectedDates, correction);
+    let plan: CorrectionPlan | null = null;
+    if (guard.locked) {
+      const entries = await loadCashEntries(uid);
+      plan = buildCorrectionPlan(uid, guard.state, {
+        reason: guard.reason!,
+        action: "lancamento_editado",
+        summary: `Lançamento editado: ${transactionSummary(mergedSim)}`,
+        changes: describeTransactionChange(preOriginal, mergedSim),
+        affectedDates,
+        targets: [{ collection: this.collectionName, id: transaction.id }],
+        entriesAfter: withTransactionChange(entries, mergedSim),
+      });
+    }
+
     await runTransaction(db as Firestore, async (firestoreTx) => {
       const snap = await firestoreTx.get(docRef);
       if (!snap.exists()) throw new Error("Transação não encontrada.");
       assertOwned(snap.data(), uid);
       const original = transactionFromFirestore(snap.data(), transaction.id!);
+      if (
+        plan &&
+        (original.valueCents !== preOriginal.valueCents ||
+          original.dateCivil !== preOriginal.dateCivil)
+      ) {
+        throw new Error(CORRECTION_RETRY_MESSAGE);
+      }
 
       // Edição nunca reabre fiado pago nem muda o tipo: a fusão preserva
       // isPaid/paidAt do registro atual lido dentro da transação.
@@ -496,6 +796,7 @@ export class TransactionRepository implements ITransactionRepository {
         uid,
         productIds
       );
+      if (plan) await readCorrectionPlan(firestoreTx, uid, plan);
       const preparedItems = this.prepareItems(merged, original.items, loaded);
       const prepared = new Transaction({
         ...merged.toDTO(),
@@ -503,13 +804,39 @@ export class TransactionRepository implements ITransactionRepository {
       });
       const deltas = computeStockDeltas(prepared.type, original.items, preparedItems);
       this.writeStockAndPrices(firestoreTx, uid, loaded, deltas, priceUpdates);
-      firestoreTx.set(docRef, transactionToFirestore(prepared, uid));
+      firestoreTx.set(
+        docRef,
+        transactionToFirestore(prepared, uid, correctionMeta(plan))
+      );
+      if (plan) writeCorrectionPlan(firestoreTx, plan);
     });
   }
 
-  async deleteWithStock(id: string): Promise<void> {
+  async deleteWithStock(
+    id: string,
+    correction?: CorrectionInput
+  ): Promise<void> {
     const uid = requireUid(this.getUid);
     const docRef = doc(db, this.collectionName, id);
+
+    const preSnap = await getDoc(docRef);
+    if (!preSnap.exists()) return;
+    assertOwned(preSnap.data(), uid);
+    const preOriginal = transactionFromFirestore(preSnap.data(), id);
+    const guard = await guardLock(uid, [preOriginal.dateCivil], correction);
+    let plan: CorrectionPlan | null = null;
+    if (guard.locked) {
+      const entries = await loadCashEntries(uid);
+      plan = buildCorrectionPlan(uid, guard.state, {
+        reason: guard.reason!,
+        action: "lancamento_excluido",
+        summary: `Lançamento excluído: ${transactionSummary(preOriginal)}`,
+        changes: describeTransactionChange(preOriginal, null),
+        affectedDates: [preOriginal.dateCivil],
+        targets: [{ collection: this.collectionName, id }],
+        entriesAfter: withTransactionChange(entries, null, id),
+      });
+    }
 
     await runTransaction(db as Firestore, async (firestoreTx) => {
       const snap = await firestoreTx.get(docRef);
@@ -522,26 +849,66 @@ export class TransactionRepository implements ITransactionRepository {
         );
       }
 
+      let loaded: Map<string, LoadedProduct> | null = null;
+      let deltas: Map<string, number> | null = null;
       if (original.affectsStock) {
-        const loaded = await this.loadProductsInTransaction(
+        loaded = await this.loadProductsInTransaction(
           firestoreTx,
           uid,
           original.items.map((item) => item.productId),
           { allowMissing: true }
         );
-        const deltas = computeStockDeltas(original.type, original.items, []);
+        deltas = computeStockDeltas(original.type, original.items, []);
+      }
+      if (plan) await readCorrectionPlan(firestoreTx, uid, plan);
+      if (loaded && deltas) {
         this.writeStockAndPrices(firestoreTx, uid, loaded, deltas, []);
       }
       firestoreTx.delete(docRef);
+      if (plan) writeCorrectionPlan(firestoreTx, plan);
     });
   }
 
-  async saveStockAdjustments(writes: StockAdjustmentWrite[]): Promise<void> {
+  async saveStockAdjustments(
+    writes: StockAdjustmentWrite[],
+    correction?: CorrectionInput
+  ): Promise<void> {
     const uid = requireUid(this.getUid);
     if (writes.length === 0) return;
     const adjustmentRefs = writes.map(() =>
       doc(collection(db, this.collectionName))
     );
+
+    const affectedDates = writes.map((w) => w.adjustment.dateCivil);
+    const guard = await guardLock(uid, affectedDates, correction);
+    let plan: CorrectionPlan | null = null;
+    if (guard.locked) {
+      const entries = await loadCashEntries(uid);
+      let entriesAfter = entries;
+      writes.forEach((write, index) => {
+        entriesAfter = withTransactionChange(
+          entriesAfter,
+          new Transaction({
+            ...write.adjustment.toDTO(),
+            id: adjustmentRefs[index].id,
+          })
+        );
+      });
+      plan = buildCorrectionPlan(uid, guard.state, {
+        reason: guard.reason!,
+        action: "estoque_ajustado",
+        summary: `Estoque ajustado (${writes.length} produto(s))`,
+        changes: [
+          textChange("Produtos ajustados", null, String(writes.length)),
+        ],
+        affectedDates,
+        targets: adjustmentRefs.map((ref) => ({
+          collection: this.collectionName,
+          id: ref.id,
+        })),
+        entriesAfter,
+      });
+    }
 
     await runTransaction(db as Firestore, async (firestoreTx) => {
       const loaded = await this.loadProductsInTransaction(
@@ -549,6 +916,7 @@ export class TransactionRepository implements ITransactionRepository {
         uid,
         writes.map((w) => w.productId)
       );
+      if (plan) await readCorrectionPlan(firestoreTx, uid, plan);
       writes.forEach((write, index) => {
         const entry = loaded.get(write.productId);
         if (!entry) throw new Error("Produto não encontrado para ajuste.");
@@ -560,9 +928,10 @@ export class TransactionRepository implements ITransactionRepository {
         });
         firestoreTx.set(
           adjustmentRefs[index],
-          transactionToFirestore(adjustment, uid)
+          transactionToFirestore(adjustment, uid, correctionMeta(plan))
         );
       });
+      if (plan) writeCorrectionPlan(firestoreTx, plan);
     });
   }
 }

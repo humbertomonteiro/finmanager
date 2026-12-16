@@ -6,7 +6,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc, deleteDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, writeBatch } from "firebase/firestore";
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 
 let testEnv: RulesTestEnvironment;
@@ -344,19 +344,63 @@ describe("firestore.rules — dono-only", () => {
       updatedAt: "2026-12-15T12:00:00.000Z",
     };
     await assertSucceeds(setDoc(doc(db, "orders", "ord1"), order));
-    await assertSucceeds(
-      updateDoc(doc(db, "orders", "ord1"), {
-        status: "em_producao",
-        paidAmountCents: 10000,
-        paymentIds: ["opay1"],
-        lastPaymentAt: "2026-12-15",
-      })
+    // O recebido só anda junto do pagamento no mesmo lote (é assim que
+    // o app registra sinal/saldo); edição direta do recebido, não.
+    await assertFails(
+      updateDoc(doc(db, "orders", "ord1"), { paidAmountCents: 10000 })
     );
+    const depositBatch = writeBatch(db);
+    depositBatch.set(doc(db, "orderPayments", "opay1"), {
+      userId: "dono-1",
+      orderId: "ord1",
+      customerId: "c1",
+      customerName: "Maria Souza",
+      orderTitle: "20 copos personalizados",
+      amountCents: 10000,
+      date: "2026-12-15",
+      paymentMethod: "pix",
+      remainingAfterCents: 10000,
+      isDeposit: true,
+      status: "active",
+      createdAt: "2026-12-15T12:00:00.000Z",
+      updatedAt: "2026-12-15T12:00:00.000Z",
+    });
+    depositBatch.update(doc(db, "orders", "ord1"), {
+      status: "em_producao",
+      paidAmountCents: 10000,
+      paymentIds: ["opay1"],
+      lastPaymentAt: "2026-12-15",
+      cashMovementDate: "2026-12-15",
+      cashMovementPaymentId: "opay1",
+    });
+    await assertSucceeds(depositBatch.commit());
+    const settleBatch = writeBatch(db);
+    settleBatch.set(doc(db, "orderPayments", "opay2"), {
+      userId: "dono-1",
+      orderId: "ord1",
+      customerId: "c1",
+      customerName: "Maria Souza",
+      orderTitle: "20 copos personalizados",
+      amountCents: 10000,
+      date: "2026-12-20",
+      paymentMethod: "pix",
+      remainingAfterCents: 0,
+      isDeposit: false,
+      status: "active",
+      createdAt: "2026-12-20T12:00:00.000Z",
+      updatedAt: "2026-12-20T12:00:00.000Z",
+    });
+    settleBatch.update(doc(db, "orders", "ord1"), {
+      paidAmountCents: 20000,
+      paymentIds: ["opay1", "opay2"],
+      lastPaymentAt: "2026-12-20",
+      cashMovementDate: "2026-12-20",
+      cashMovementPaymentId: "opay2",
+    });
+    await assertSucceeds(settleBatch.commit());
     await assertSucceeds(
       updateDoc(doc(db, "orders", "ord1"), {
         status: "entregue",
-        paidAmountCents: 20000,
-        paymentIds: ["opay1", "opay2"],
         deliveredAt: "2026-12-20",
         lastReadyNoticeAt: "2026-12-19T12:00:00.000Z",
       })
@@ -463,5 +507,651 @@ describe("firestore.rules — dono-only", () => {
         orderReadyTemplate: "",
       })
     );
+  });
+});
+
+describe("firestore.rules — fechamento de caixa e trava do dia", () => {
+  const methods = ["pix", "dinheiro", "cartao", "outro", "nao_informado"] as const;
+  const sources = [
+    "vendas",
+    "servicos",
+    "fiados",
+    "pedidos_sinais",
+    "pedidos_saldos",
+    "aportes",
+  ] as const;
+
+  const totals = (dinheiroServicos: number, entriesCount: number) => {
+    const byMethodSource = Object.fromEntries(
+      methods.map((m) => [
+        m,
+        Object.fromEntries(
+          sources.map((s) => [
+            s,
+            m === "dinheiro" && s === "servicos" ? dinheiroServicos : 0,
+          ])
+        ),
+      ])
+    );
+    return {
+      inflowByMethod: { pix: 0, dinheiro: dinheiroServicos, cartao: 0, outro: 0, nao_informado: 0 },
+      outflowByMethod: { pix: 0, dinheiro: 0, cartao: 0, outro: 0, nao_informado: 0 },
+      netByMethod: { pix: 0, dinheiro: dinheiroServicos, cartao: 0, outro: 0, nao_informado: 0 },
+      inflowBySource: {
+        vendas: 0,
+        servicos: dinheiroServicos,
+        fiados: 0,
+        pedidos_sinais: 0,
+        pedidos_saldos: 0,
+        aportes: 0,
+      },
+      inflowByMethodSource: byMethodSource,
+      totalInflowCents: dinheiroServicos,
+      operationalInflowCents: dinheiroServicos,
+      totalOutflowCents: 0,
+      netCents: dinheiroServicos,
+      expectedCashCents: dinheiroServicos,
+      fiadoSoldCents: 0,
+      fiadoSoldCount: 0,
+      entriesCount,
+    };
+  };
+
+  const closingDoc = (extra: Record<string, unknown> = {}) => ({
+    userId: "dono-1",
+    date: "2026-12-10",
+    totals: totals(5000, 1),
+    expectedCashCents: 5000,
+    countedCashCents: 5000,
+    differenceCents: 0,
+    closedAt: "2026-12-10T20:00:00.000Z",
+    corrected: false,
+    correctionIds: [],
+    corrections: [],
+    createdAt: "2026-12-10T20:00:00.000Z",
+    updatedAt: "2026-12-10T20:00:00.000Z",
+    ...extra,
+  });
+
+  const lockDoc = (extra: Record<string, unknown> = {}) => ({
+    userId: "dono-1",
+    lockedThrough: "2026-12-10",
+    updatedAt: "2026-12-10T20:00:00.000Z",
+    ...extra,
+  });
+
+  const serviceTx = (date: string, extra: Record<string, unknown> = {}) => ({
+    type: "service",
+    valueCents: 5000,
+    baseValueCents: 5000,
+    discountCents: 0,
+    markupCents: 0,
+    markupApplied: false,
+    paymentMethod: "dinheiro",
+    isPaid: true,
+    userId: "dono-1",
+    date,
+    description: "Serviço",
+    items: [],
+    createdAt: "2026-12-10T12:00:00.000Z",
+    updatedAt: "2026-12-10T12:00:00.000Z",
+    ...extra,
+  });
+
+  const fiadoSale = (extra: Record<string, unknown> = {}) => ({
+    type: "credit_service",
+    valueCents: 10000,
+    baseValueCents: 10000,
+    discountCents: 0,
+    markupCents: 0,
+    markupApplied: true,
+    markupPercentage: 0,
+    paidAmountCents: 0,
+    creditPaymentIds: [],
+    allocationTransactionIds: [],
+    dueDate: "2026-12-31",
+    lastPaymentAt: "",
+    paymentMethod: "fiado",
+    isPaid: false,
+    userId: "dono-1",
+    date: "2026-12-10",
+    customerName: "Maria Souza",
+    description: "Serviço fiado",
+    items: [],
+    createdAt: "2026-12-10T12:00:00.000Z",
+    updatedAt: "2026-12-10T12:00:00.000Z",
+    ...extra,
+  });
+
+  async function closeDay10(db: Parameters<typeof doc>[0]) {
+    const batch = writeBatch(db);
+    batch.set(doc(db, "cashClosings", "dono-1__2026-12-10"), closingDoc());
+    batch.set(doc(db, "cashClosingLocks", "dono-1"), lockDoc());
+    await assertSucceeds(batch.commit());
+  }
+
+  const correctionDoc = (
+    id: string,
+    targetIds: string[],
+    extra: Record<string, unknown> = {}
+  ) => ({
+    userId: "dono-1",
+    closingDate: "2026-12-10",
+    affectedClosingIds: ["dono-1__2026-12-10"],
+    affectedDates: ["2026-12-10"],
+    targetIds,
+    targetCollections: ["transactions"],
+    action: "transaction_created",
+    summary: "Lançamento criado em dia fechado",
+    changes: [{ label: "Lançamento criado", before: "—", after: "Serviço" }],
+    reason: "venda esquecida da manhã",
+    createdAt: "2026-12-11T09:00:00.000Z",
+    ...extra,
+    id,
+  });
+
+  const correctedClosing = (
+    correctionIds: string[],
+    dinheiroServicos: number,
+    entriesCount: number
+  ) => ({
+    totals: totals(dinheiroServicos, entriesCount),
+    expectedCashCents: dinheiroServicos,
+    differenceCents: 5000 - dinheiroServicos,
+    corrected: true,
+    correctionIds,
+    corrections: correctionIds.map((id) => ({
+      id,
+      action: "transaction_created",
+      summary: "Lançamento criado em dia fechado",
+      reason: "venda esquecida da manhã",
+      changes: [{ label: "Lançamento criado", before: "—", after: "Serviço" }],
+      createdAt: "2026-12-11T09:00:00.000Z",
+    })),
+    lastCorrectionId: correctionIds[correctionIds.length - 1],
+    updatedAt: "2026-12-11T09:00:00.000Z",
+  });
+
+  it("fecha o dia gravando fechamento e trava juntos; validações seguram", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    // Sem a trava no mesmo lote, não fecha.
+    await assertFails(
+      setDoc(doc(db, "cashClosings", "dono-1__2026-12-10"), closingDoc())
+    );
+    // Aritmética errada não passa.
+    const badBatch = writeBatch(db);
+    badBatch.set(
+      doc(db, "cashClosings", "dono-1__2026-12-10"),
+      closingDoc({ differenceCents: 100 })
+    );
+    badBatch.set(doc(db, "cashClosingLocks", "dono-1"), lockDoc());
+    await assertFails(badBatch.commit());
+    // Diferença sem observação não passa.
+    const noNoteBatch = writeBatch(db);
+    noNoteBatch.set(
+      doc(db, "cashClosings", "dono-1__2026-12-10"),
+      closingDoc({ countedCashCents: 4500, differenceCents: -500 })
+    );
+    noNoteBatch.set(doc(db, "cashClosingLocks", "dono-1"), lockDoc());
+    await assertFails(noNoteBatch.commit());
+    // ID fora do padrão dono__data não passa.
+    const badIdBatch = writeBatch(db);
+    badIdBatch.set(doc(db, "cashClosings", "qualquer-id"), closingDoc());
+    badIdBatch.set(doc(db, "cashClosingLocks", "dono-1"), lockDoc());
+    await assertFails(badIdBatch.commit());
+
+    await closeDay10(db);
+    await assertSucceeds(getDoc(doc(db, "cashClosings", "dono-1__2026-12-10")));
+    const outra = testEnv.authenticatedContext("outra").firestore();
+    await assertFails(getDoc(doc(outra, "cashClosings", "dono-1__2026-12-10")));
+    await assertFails(getDoc(doc(outra, "cashClosingLocks", "dono-1")));
+  });
+
+  it("ler dia ainda não fechado e trava inexistente passa para a própria conta", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    await assertSucceeds(getDoc(doc(db, "cashClosings", "dono-1__2026-12-10")));
+    await assertSucceeds(getDoc(doc(db, "cashClosingLocks", "dono-1")));
+    const outra = testEnv.authenticatedContext("outra").firestore();
+    await assertFails(getDoc(doc(outra, "cashClosings", "dono-1__2026-12-10")));
+    await assertFails(getDoc(doc(outra, "cashClosingLocks", "dono-1")));
+  });
+
+  it("escrita direta em dia fechado é recusada; em dia aberto, passa", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    await assertSucceeds(setDoc(doc(db, "transactions", "t1"), serviceTx("2026-12-10")));
+    await closeDay10(db);
+
+    await assertFails(setDoc(doc(db, "transactions", "t2"), serviceTx("2026-12-10")));
+    await assertFails(setDoc(doc(db, "transactions", "t3"), serviceTx("2026-12-09")));
+    await assertSucceeds(setDoc(doc(db, "transactions", "t4"), serviceTx("2026-12-12")));
+    await assertFails(updateDoc(doc(db, "transactions", "t1"), { valueCents: 6000 }));
+    await assertFails(updateDoc(doc(db, "transactions", "t1"), { date: "2026-12-12" }));
+    await assertFails(deleteDoc(doc(db, "transactions", "t1")));
+    // Marcador de correção sem o lote de correção também não passa.
+    await assertFails(
+      setDoc(
+        doc(db, "transactions", "t5"),
+        serviceTx("2026-12-10", { cashClosingCorrectionId: "corr-fantasma" })
+      )
+    );
+  });
+
+  it("correção completa (documento + fechamento + trava + marcador) passa", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    await closeDay10(db);
+
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, "cashClosingCorrections", "corr-1"),
+      correctionDoc("corr-1", ["t-novo"])
+    );
+    batch.update(
+      doc(db, "cashClosings", "dono-1__2026-12-10"),
+      correctedClosing(["corr-1"], 6000, 2)
+    );
+    batch.update(doc(db, "cashClosingLocks", "dono-1"), {
+      lastCorrectionId: "corr-1",
+      updatedAt: "2026-12-11T09:00:00.000Z",
+    });
+    batch.set(
+      doc(db, "transactions", "t-novo"),
+      serviceTx("2026-12-10", {
+        valueCents: 1000,
+        baseValueCents: 1000,
+        cashClosingCorrectionId: "corr-1",
+      })
+    );
+    await assertSucceeds(batch.commit());
+
+    // Excluir em dia fechado só com nova correção no lote.
+    await assertFails(deleteDoc(doc(db, "transactions", "t-novo")));
+    const deleteBatch = writeBatch(db);
+    deleteBatch.set(
+      doc(db, "cashClosingCorrections", "corr-2"),
+      correctionDoc("corr-2", ["t-novo"], { action: "transaction_deleted" })
+    );
+    deleteBatch.update(
+      doc(db, "cashClosings", "dono-1__2026-12-10"),
+      correctedClosing(["corr-1", "corr-2"], 5000, 1)
+    );
+    deleteBatch.update(doc(db, "cashClosingLocks", "dono-1"), {
+      lastCorrectionId: "corr-2",
+      updatedAt: "2026-12-11T10:00:00.000Z",
+    });
+    deleteBatch.delete(doc(db, "transactions", "t-novo"));
+    await assertSucceeds(deleteBatch.commit());
+
+    // Correção não se edita depois.
+    await assertFails(
+      updateDoc(doc(db, "cashClosingCorrections", "corr-1"), { reason: "outro motivo" })
+    );
+  });
+
+  it("pagamento em dia aberto baixa fiado de dia fechado; abuso, não", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    await assertSucceeds(setDoc(doc(db, "transactions", "fiado-1"), fiadoSale()));
+    await closeDay10(db);
+
+    const payment = {
+      userId: "dono-1",
+      customerName: "Maria Souza",
+      amountCents: 1000,
+      date: "2026-12-12",
+      paymentMethod: "pix",
+      allocations: [
+        {
+          transactionId: "fiado-1",
+          amountCents: 1000,
+          description: "Serviço fiado",
+          remainingAfterCents: 9000,
+        },
+      ],
+      allocationTransactionIds: ["fiado-1"],
+      remainingAfterCents: 9000,
+      status: "active",
+      createdAt: "2026-12-12T12:00:00.000Z",
+      updatedAt: "2026-12-12T12:00:00.000Z",
+    };
+    const saleUpdate = {
+      paidAmountCents: 1000,
+      creditPaymentIds: ["pay-1"],
+      allocationTransactionIds: ["fiado-1"],
+      isPaid: false,
+      lastPaymentAt: "2026-12-12",
+      cashMovementDate: "2026-12-12",
+      cashMovementPaymentId: "pay-1",
+      updatedAt: "2026-12-12T12:00:00.000Z",
+    };
+    const batch = writeBatch(db);
+    batch.set(doc(db, "creditPayments", "pay-1"), payment);
+    batch.update(doc(db, "transactions", "fiado-1"), saleUpdate);
+    await assertSucceeds(batch.commit());
+
+    // Mudar o valor da venda junto não é alocação: recusado.
+    const abuseBatch = writeBatch(db);
+    abuseBatch.set(doc(db, "creditPayments", "pay-2"), {
+      ...payment,
+      amountCents: 500,
+      allocations: [
+        {
+          transactionId: "fiado-1",
+          amountCents: 500,
+          description: "Serviço fiado",
+          remainingAfterCents: 8500,
+        },
+      ],
+      remainingAfterCents: 8500,
+    });
+    abuseBatch.update(doc(db, "transactions", "fiado-1"), {
+      ...saleUpdate,
+      paidAmountCents: 1500,
+      creditPaymentIds: ["pay-1", "pay-2"],
+      cashMovementPaymentId: "pay-2",
+      valueCents: 5000,
+    });
+    await assertFails(abuseBatch.commit());
+
+    // Pagamento datado no dia fechado não entra nem como alocação.
+    await assertFails(
+      setDoc(doc(db, "creditPayments", "pay-3"), { ...payment, date: "2026-12-10" })
+    );
+
+    // Desfazer o pagamento de dia aberto restaura a venda.
+    const undoBatch = writeBatch(db);
+    undoBatch.update(doc(db, "creditPayments", "pay-1"), {
+      status: "reversed",
+      reversedAt: "2026-12-12T13:00:00.000Z",
+      updatedAt: "2026-12-12T13:00:00.000Z",
+    });
+    undoBatch.update(doc(db, "transactions", "fiado-1"), {
+      paidAmountCents: 0,
+      creditPaymentIds: [],
+      allocationTransactionIds: ["fiado-1"],
+      isPaid: false,
+      lastPaymentAt: "",
+      cashMovementDate: "2026-12-12",
+      cashMovementPaymentId: "pay-1",
+      updatedAt: "2026-12-12T13:00:00.000Z",
+    });
+    await assertSucceeds(undoBatch.commit());
+  });
+
+  it("receber direto (quitar) em dia aberto passa; parcial ou em dia fechado, não", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    await assertSucceeds(setDoc(doc(db, "transactions", "fiado-1"), fiadoSale()));
+    await closeDay10(db);
+
+    await assertFails(
+      updateDoc(doc(db, "transactions", "fiado-1"), {
+        paidAmountCents: 5000,
+        isPaid: false,
+        paymentMethod: "dinheiro",
+        lastPaymentAt: "2026-12-12",
+        cashMovementDate: "2026-12-12",
+        cashMovementPaymentId: "fiado-1",
+      })
+    );
+    await assertFails(
+      updateDoc(doc(db, "transactions", "fiado-1"), {
+        paidAmountCents: 10000,
+        isPaid: true,
+        paymentMethod: "dinheiro",
+        lastPaymentAt: "2026-12-10",
+        cashMovementDate: "2026-12-10",
+        cashMovementPaymentId: "fiado-1",
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(db, "transactions", "fiado-1"), {
+        paidAmountCents: 10000,
+        isPaid: true,
+        paymentMethod: "dinheiro",
+        lastPaymentAt: "2026-12-12",
+        cashMovementDate: "2026-12-12",
+        cashMovementPaymentId: "fiado-1",
+        updatedAt: "2026-12-12T12:00:00.000Z",
+      })
+    );
+  });
+
+  it("trava não anda para trás, não avança sem fechamento e só sai no reset", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    await closeDay10(db);
+
+    await assertFails(
+      updateDoc(doc(db, "cashClosingLocks", "dono-1"), {
+        lockedThrough: "2026-12-09",
+      })
+    );
+    await assertFails(
+      updateDoc(doc(db, "cashClosingLocks", "dono-1"), {
+        lockedThrough: "2026-12-11",
+      })
+    );
+    await assertFails(deleteDoc(doc(db, "cashClosingLocks", "dono-1")));
+    await assertFails(deleteDoc(doc(db, "cashClosings", "dono-1__2026-12-10")));
+
+    const advance = writeBatch(db);
+    advance.set(
+      doc(db, "cashClosings", "dono-1__2026-12-11"),
+      closingDoc({ date: "2026-12-11", closedAt: "2026-12-11T20:00:00.000Z" })
+    );
+    advance.update(doc(db, "cashClosingLocks", "dono-1"), {
+      lockedThrough: "2026-12-11",
+      updatedAt: "2026-12-11T20:00:00.000Z",
+    });
+    await assertSucceeds(advance.commit());
+
+    // Reset (zona de perigo): trava, fechamentos e correções saem juntos.
+    const reset = writeBatch(db);
+    reset.delete(doc(db, "cashClosingLocks", "dono-1"));
+    reset.delete(doc(db, "cashClosings", "dono-1__2026-12-10"));
+    reset.delete(doc(db, "cashClosings", "dono-1__2026-12-11"));
+    await assertSucceeds(reset.commit());
+    await assertSucceeds(setDoc(doc(db, "transactions", "t9"), serviceTx("2026-12-10")));
+  });
+
+  it("pedido entregue em dia fechado: pagamento em dia aberto baixa; entrega retroativa, não", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const order = {
+      userId: "dono-1",
+      customerName: "Maria Souza",
+      title: "20 copos personalizados",
+      items: [{ description: "Copo personalizado", quantity: 20, unitPriceCents: 1000 }],
+      totalCents: 20000,
+      paidAmountCents: 10000,
+      paymentIds: ["opay-0"],
+      deliveryDate: "2026-12-20",
+      status: "entregue",
+      deliveredAt: "2026-12-10",
+      createdAt: "2026-12-05T12:00:00.000Z",
+      updatedAt: "2026-12-10T12:00:00.000Z",
+    };
+    await assertSucceeds(setDoc(doc(db, "orders", "ord-1"), order));
+    await closeDay10(db);
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, "orderPayments", "opay-1"), {
+      userId: "dono-1",
+      orderId: "ord-1",
+      customerName: "Maria Souza",
+      orderTitle: "20 copos personalizados",
+      amountCents: 10000,
+      date: "2026-12-12",
+      paymentMethod: "pix",
+      remainingAfterCents: 0,
+      isDeposit: false,
+      status: "active",
+      createdAt: "2026-12-12T12:00:00.000Z",
+      updatedAt: "2026-12-12T12:00:00.000Z",
+    });
+    batch.update(doc(db, "orders", "ord-1"), {
+      paidAmountCents: 20000,
+      paymentIds: ["opay-0", "opay-1"],
+      lastPaymentAt: "2026-12-12",
+      cashMovementDate: "2026-12-12",
+      cashMovementPaymentId: "opay-1",
+      updatedAt: "2026-12-12T12:00:00.000Z",
+    });
+    await assertSucceeds(batch.commit());
+
+    // Mudar a data de entrega para o dia fechado não passa.
+    await assertFails(
+      updateDoc(doc(db, "orders", "ord-1"), { deliveredAt: "2026-12-09" })
+    );
+    // Pagamento de pedido datado no dia fechado não passa.
+    await assertFails(
+      setDoc(doc(db, "orderPayments", "opay-2"), {
+        userId: "dono-1",
+        orderId: "ord-1",
+        customerName: "Maria Souza",
+        orderTitle: "20 copos personalizados",
+        amountCents: 1000,
+        date: "2026-12-10",
+        paymentMethod: "pix",
+        remainingAfterCents: 0,
+        isDeposit: false,
+        status: "active",
+        createdAt: "2026-12-12T12:00:00.000Z",
+        updatedAt: "2026-12-12T12:00:00.000Z",
+      })
+    );
+  });
+
+  it("pagamentos de fiado e de pedido em dia fechado só entram como correção completa", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    await assertSucceeds(setDoc(doc(db, "transactions", "fiado-1"), fiadoSale()));
+    await assertSucceeds(
+      setDoc(doc(db, "orders", "ord-1"), {
+        userId: "dono-1",
+        customerName: "Maria Souza",
+        title: "20 copos personalizados",
+        items: [
+          { description: "Copo personalizado", quantity: 20, unitPriceCents: 1000 },
+        ],
+        totalCents: 20000,
+        paidAmountCents: 10000,
+        paymentIds: ["opay-0"],
+        deliveryDate: "2026-12-20",
+        status: "em_producao",
+        createdAt: "2026-12-05T12:00:00.000Z",
+        updatedAt: "2026-12-10T12:00:00.000Z",
+      })
+    );
+    await closeDay10(db);
+
+    // Mexer no recebido do pedido sem pagamento no lote nem correção: não.
+    await assertFails(
+      updateDoc(doc(db, "orders", "ord-1"), { paidAmountCents: 15000 })
+    );
+    // Edição sem dinheiro (título) continua livre.
+    await assertSucceeds(
+      updateDoc(doc(db, "orders", "ord-1"), { title: "20 copos azuis" })
+    );
+
+    // Fiado: pagamento datado no dia fechado, só com a correção completa.
+    const creditPayment = {
+      userId: "dono-1",
+      customerName: "Maria Souza",
+      amountCents: 4000,
+      date: "2026-12-10",
+      paymentMethod: "pix",
+      allocations: [
+        {
+          transactionId: "fiado-1",
+          amountCents: 4000,
+          description: "Serviço fiado",
+          remainingAfterCents: 6000,
+        },
+      ],
+      allocationTransactionIds: ["fiado-1"],
+      remainingAfterCents: 6000,
+      status: "active",
+      createdAt: "2026-12-11T09:00:00.000Z",
+      updatedAt: "2026-12-11T09:00:00.000Z",
+    };
+    await assertFails(setDoc(doc(db, "creditPayments", "cpay-1"), creditPayment));
+
+    const fiadoBatch = writeBatch(db);
+    fiadoBatch.set(doc(db, "creditPayments", "cpay-1"), {
+      ...creditPayment,
+      cashClosingCorrectionId: "corr-1",
+    });
+    fiadoBatch.update(doc(db, "transactions", "fiado-1"), {
+      paidAmountCents: 4000,
+      creditPaymentIds: ["cpay-1"],
+      allocationTransactionIds: ["fiado-1"],
+      isPaid: false,
+      lastPaymentAt: "2026-12-10",
+      cashClosingCorrectionId: "corr-1",
+      updatedAt: "2026-12-11T09:00:00.000Z",
+    });
+    fiadoBatch.set(
+      doc(db, "cashClosingCorrections", "corr-1"),
+      correctionDoc("corr-1", ["cpay-1", "fiado-1"], {
+        targetCollections: ["creditPayments", "transactions"],
+        action: "pagamento_fiado_registrado",
+        summary: "Pagamento de fiado registrado em dia fechado",
+      })
+    );
+    // Pix não passa pela gaveta: esperado continua 5000.
+    fiadoBatch.update(
+      doc(db, "cashClosings", "dono-1__2026-12-10"),
+      correctedClosing(["corr-1"], 5000, 2)
+    );
+    fiadoBatch.update(doc(db, "cashClosingLocks", "dono-1"), {
+      lastCorrectionId: "corr-1",
+      updatedAt: "2026-12-11T09:00:00.000Z",
+    });
+    await assertSucceeds(fiadoBatch.commit());
+
+    // Pedido: saldo em dinheiro datado no dia fechado, idem.
+    const orderPayment = {
+      userId: "dono-1",
+      orderId: "ord-1",
+      customerName: "Maria Souza",
+      orderTitle: "20 copos azuis",
+      amountCents: 10000,
+      date: "2026-12-10",
+      paymentMethod: "dinheiro",
+      remainingAfterCents: 0,
+      isDeposit: false,
+      status: "active",
+      createdAt: "2026-12-11T10:00:00.000Z",
+      updatedAt: "2026-12-11T10:00:00.000Z",
+    };
+    await assertFails(setDoc(doc(db, "orderPayments", "opay-1"), orderPayment));
+
+    const orderBatch = writeBatch(db);
+    orderBatch.set(doc(db, "orderPayments", "opay-1"), {
+      ...orderPayment,
+      cashClosingCorrectionId: "corr-2",
+    });
+    orderBatch.update(doc(db, "orders", "ord-1"), {
+      paidAmountCents: 20000,
+      paymentIds: ["opay-0", "opay-1"],
+      lastPaymentAt: "2026-12-10",
+      cashClosingCorrectionId: "corr-2",
+      updatedAt: "2026-12-11T10:00:00.000Z",
+    });
+    orderBatch.set(
+      doc(db, "cashClosingCorrections", "corr-2"),
+      correctionDoc("corr-2", ["opay-1", "ord-1"], {
+        targetCollections: ["orderPayments", "orders"],
+        action: "pagamento_pedido_registrado",
+        summary: "Saldo de pedido registrado em dia fechado",
+      })
+    );
+    // Saldo em dinheiro: esperado 5000 → 15000 (contado 5000, diferença
+    // coberta pela correção registrada).
+    orderBatch.update(
+      doc(db, "cashClosings", "dono-1__2026-12-10"),
+      correctedClosing(["corr-1", "corr-2"], 15000, 3)
+    );
+    orderBatch.update(doc(db, "cashClosingLocks", "dono-1"), {
+      lastCorrectionId: "corr-2",
+      updatedAt: "2026-12-11T10:00:00.000Z",
+    });
+    await assertSucceeds(orderBatch.commit());
   });
 });

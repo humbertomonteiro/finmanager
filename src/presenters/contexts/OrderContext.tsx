@@ -14,6 +14,7 @@ import type {
 } from "../../domain/interfaces/OrderRepositoryInterface";
 import type { GraphicOrder } from "../../domain/entities/GraphicOrder";
 import type { OrderPayment } from "../../domain/entities/OrderPayment";
+import type { CorrectionInput } from "../../domain/services/cashClosing";
 import { todayCivilDate } from "../../domain/civilDate";
 import { useAuth } from "./AuthContext";
 
@@ -29,14 +30,26 @@ type OrderContextType = {
     orderId: string,
     input: RegisterOrderPaymentInput
   ) => Promise<OrderPayment>;
-  undoOrderPayment: (paymentId: string) => Promise<OrderPayment>;
+  undoOrderPayment: (
+    paymentId: string,
+    correction?: CorrectionInput
+  ) => Promise<OrderPayment>;
   markAwaitingDeposit: (orderId: string) => Promise<GraphicOrder>;
   startProduction: (orderId: string) => Promise<GraphicOrder>;
   markReady: (orderId: string) => Promise<GraphicOrder>;
-  deliverOrder: (orderId: string) => Promise<GraphicOrder>;
-  cancelOrder: (orderId: string) => Promise<GraphicOrder>;
+  deliverOrder: (
+    orderId: string,
+    correction?: CorrectionInput
+  ) => Promise<GraphicOrder>;
+  cancelOrder: (
+    orderId: string,
+    correction?: CorrectionInput
+  ) => Promise<GraphicOrder>;
   recordReadyNotice: (orderId: string) => Promise<GraphicOrder>;
-  deleteOrder: (orderId: string) => Promise<void>;
+  deleteOrder: (
+    orderId: string,
+    correction?: CorrectionInput
+  ) => Promise<void>;
 };
 
 export const OrderContext = createContext<OrderContextType | undefined>(undefined);
@@ -93,8 +106,8 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const undoOrderPayment = useCallback(
-    async (paymentId: string) => {
-      const payment = await repository.undoPayment(paymentId);
+    async (paymentId: string, correction?: CorrectionInput) => {
+      const payment = await repository.undoPayment(paymentId, correction);
       await fetchOrders();
       return payment;
     },
@@ -129,8 +142,12 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const deliverOrder = useCallback(
-    async (orderId: string) => {
-      const order = await repository.deliver(orderId, todayCivilDate());
+    async (orderId: string, correction?: CorrectionInput) => {
+      const order = await repository.deliver(
+        orderId,
+        todayCivilDate(),
+        correction
+      );
       await fetchOrders();
       return order;
     },
@@ -138,8 +155,12 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const cancelOrder = useCallback(
-    async (orderId: string) => {
-      const order = await repository.cancel(orderId, todayCivilDate());
+    async (orderId: string, correction?: CorrectionInput) => {
+      const order = await repository.cancel(
+        orderId,
+        todayCivilDate(),
+        correction
+      );
       await fetchOrders();
       return order;
     },
@@ -156,8 +177,8 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const deleteOrder = useCallback(
-    async (orderId: string) => {
-      await repository.delete(orderId);
+    async (orderId: string, correction?: CorrectionInput) => {
+      await repository.delete(orderId, correction);
       await fetchOrders();
     },
     [repository, fetchOrders]

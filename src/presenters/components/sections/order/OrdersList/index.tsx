@@ -1,6 +1,12 @@
 import { useMemo, useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useOrders } from "../../../../contexts/OrderContext";
+import { useClosing } from "../../../../contexts/ClosingContext";
+import {
+  CorrectionReasonField,
+  CorrectionReasonModal,
+  type CorrectionModalRequest,
+} from "../../closing/CorrectionReason";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { useSettings } from "../../../../contexts/SettingsContext";
 import {
@@ -86,6 +92,7 @@ export const OrdersList: React.FC = () => {
   } = useOrders();
   const { customers } = useCustomer();
   const { settings } = useSettings();
+  const { isLocked, lockingClosing, fetchClosings } = useClosing();
 
   const today = todayCivilDate();
   const [filter, setFilter] = useState<OrderQueueFilter>("todos");
@@ -96,6 +103,9 @@ export const OrdersList: React.FC = () => {
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentDate, setPaymentDate] = useState(today);
   const [paymentMethod, setPaymentMethod] = useState<ReceiptPaymentMethod>("pix");
+  const [paymentCorrectionReason, setPaymentCorrectionReason] = useState("");
+  const [correctionModal, setCorrectionModal] =
+    useState<CorrectionModalRequest | null>(null);
   const [receipt, setReceipt] = useState<{ payment: OrderPayment; orderId: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
@@ -141,6 +151,7 @@ export const OrdersList: React.FC = () => {
     setPaymentAmount(order.hasDeposit ? moneyCentsToInput(order.remainingCents) : "");
     setPaymentDate(today);
     setPaymentMethod("pix");
+    setPaymentCorrectionReason("");
     setFeedback(null);
   };
 
@@ -149,11 +160,21 @@ export const OrdersList: React.FC = () => {
     setFeedback(null);
     try {
       const amountCents = parseMoneyToCents(paymentAmount);
+      const locked = isLocked(paymentDate);
+      if (locked && paymentCorrectionReason.trim().length < 3) {
+        throw new Error(
+          "Este recebimento é de um dia fechado: escreva o motivo da correção para registrar."
+        );
+      }
       const payment = await registerOrderPayment(order.id!, {
         amountCents,
         dateCivil: paymentDate,
         paymentMethod,
+        correction: locked
+          ? { reason: paymentCorrectionReason.trim() }
+          : undefined,
       });
+      if (locked) await fetchClosings();
       setPaymentOrderId(null);
       setReceipt({ payment, orderId: order.id! });
       setFeedback({
@@ -173,6 +194,23 @@ export const OrdersList: React.FC = () => {
   };
 
   const handleUndoPayment = async (payment: OrderPayment) => {
+    if (isLocked(payment.dateCivil)) {
+      setCorrectionModal({
+        title: "Desfazer pagamento de dia fechado",
+        description: `O recebimento de ${formatCurrency(payment.amountCents)} do pedido "${payment.orderTitle}" é de ${formatCivilDate(payment.dateCivil)}, um dia fechado. Desfazer é uma correção registrada no fechamento.`,
+        confirmLabel: "Desfazer com correção",
+        onConfirm: async (reason) => {
+          await undoOrderPayment(payment.id!, { reason });
+          await fetchClosings();
+          if (receipt?.payment.id === payment.id) setReceipt(null);
+          setFeedback({
+            message: "Pagamento desfeito e fechamento recalculado.",
+            ok: true,
+          });
+        },
+      });
+      return;
+    }
     if (
       !confirm(
         `Desfazer o pagamento de ${formatCurrency(payment.amountCents)} do pedido "${payment.orderTitle}"? O saldo volta ao que era.`
@@ -189,6 +227,22 @@ export const OrdersList: React.FC = () => {
   };
 
   const handleDeliver = async (order: GraphicOrder) => {
+    if (isLocked(today)) {
+      setCorrectionModal({
+        title: "Entregar em dia fechado",
+        description: `Hoje (${formatCivilDate(today)}) já está fechado. Entregar o pedido "${order.title}" agora é uma correção registrada no fechamento.`,
+        confirmLabel: "Entregar com correção",
+        onConfirm: async (reason) => {
+          await deliverOrder(order.id!, { reason });
+          await fetchClosings();
+          setFeedback({
+            message: `Pedido "${order.title}" entregue. Obrigado!`,
+            ok: true,
+          });
+        },
+      });
+      return;
+    }
     await runAction(
       `deliver-${order.id}`,
       () => deliverOrder(order.id!),
@@ -201,6 +255,23 @@ export const OrdersList: React.FC = () => {
       order.paidAmountCents > 0
         ? ` O valor já recebido (${formatCurrency(order.paidAmountCents)}) fica retido pelo material e tempo gastos, sem devolução automática.`
         : "";
+    if (isLocked(today)) {
+      setCorrectionModal({
+        title: "Cancelar em dia fechado",
+        description: `Hoje (${formatCivilDate(today)}) já está fechado. Cancelar o pedido "${order.title}" de ${order.customerName} é uma correção registrada no fechamento.${retained}`,
+        confirmLabel: "Cancelar com correção",
+        onConfirm: async (reason) => {
+          await cancelOrder(order.id!, { reason });
+          await fetchClosings();
+          setFeedback({
+            message:
+              "Pedido cancelado. O sinal recebido fica retido e continua no caixa.",
+            ok: true,
+          });
+        },
+      });
+      return;
+    }
     if (!confirm(`Cancelar o pedido "${order.title}" de ${order.customerName}?${retained}`)) {
       return;
     }
@@ -212,6 +283,19 @@ export const OrdersList: React.FC = () => {
   };
 
   const handleDelete = async (order: GraphicOrder) => {
+    if (order.cancelledAtCivil && isLocked(order.cancelledAtCivil)) {
+      setCorrectionModal({
+        title: "Excluir pedido de dia fechado",
+        description: `Este pedido foi cancelado em ${formatCivilDate(order.cancelledAtCivil)}, um dia fechado. Excluir é uma correção registrada no fechamento.`,
+        confirmLabel: "Excluir com correção",
+        onConfirm: async (reason) => {
+          await deleteOrder(order.id!, { reason });
+          await fetchClosings();
+          setFeedback({ message: "Pedido excluído.", ok: true });
+        },
+      });
+      return;
+    }
     if (!confirm(`Excluir o pedido "${order.title}"? Esta ação não pode ser desfeita.`)) {
       return;
     }
@@ -693,6 +777,15 @@ export const OrdersList: React.FC = () => {
                         </select>
                       </div>
                     </div>
+                    {isLocked(paymentDate) && (
+                      <CorrectionReasonField
+                        lockedDateCivil={paymentDate}
+                        closingDateCivil={lockingClosing(paymentDate)?.dateCivil}
+                        value={paymentCorrectionReason}
+                        onChange={setPaymentCorrectionReason}
+                        id={`order-pay-correction-${order.id}`}
+                      />
+                    )}
                     <p className={styles.hint}>
                       Saldo atual: {formatCurrency(order.remainingCents)}
                       {parsedCents !== null && parsedCents > 0 && !paymentTooBig
@@ -828,6 +921,12 @@ export const OrdersList: React.FC = () => {
             );
           })}
         </div>
+      )}
+      {correctionModal && (
+        <CorrectionReasonModal
+          request={correctionModal}
+          onClose={() => setCorrectionModal(null)}
+        />
       )}
     </div>
   );
