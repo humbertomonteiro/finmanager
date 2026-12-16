@@ -1,7 +1,12 @@
 // src/presenters/components/sections/transaction/TransactionDetails/index.tsx
 import React, { useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
-import { Transaction } from "../../../../../domain/entities/Transaction";
+import {
+  Transaction,
+  PAYMENT_METHOD_LABELS,
+  type PaymentMethod,
+} from "../../../../../domain/entities/Transaction";
+import { formatCivilDate } from "../../../../../domain/civilDate";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
@@ -33,20 +38,12 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
   handleActiveView,
   onClose,
 }) => {
-  const { deleteTransaction, updateTransaction } = useTransaction();
+  const { deleteTransaction, markAsPaid } = useTransaction();
   const [loading, setLoading] = useState(false);
+  const [receiptMethod, setReceiptMethod] = useState<PaymentMethod>("pix");
   const cfg = getTypeConfig(transaction.type);
 
-  const fmtDate = (d?: Date) =>
-    d
-      ? new Date(d).toLocaleDateString("pt-BR", {
-          day: "2-digit",
-          month: "2-digit",
-          year: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      : "—";
+  const fmtDate = (civil?: string) => formatCivilDate(civil);
 
   const handleDelete = async () => {
     if (
@@ -71,8 +68,7 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
       return;
     setLoading(true);
     try {
-      transaction.markAsPaid();
-      await updateTransaction(transaction);
+      await markAsPaid(transaction.id!, receiptMethod);
       onClose();
     } catch (e) {
       alert(`Erro: ${errorMessage(e)}`);
@@ -126,11 +122,17 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
               isPending ? styles.amountPending : ""
             }`}
           >
-            {formatCurrency(transaction.value)}
+            {formatCurrency(transaction.valueCents)}
           </div>
-          {(transaction.discount ?? 0) > 0 && (
+          {(transaction.discountCents ?? 0) > 0 && (
             <div className={styles.amountDiscount}>
-              Desconto de {formatCurrency(transaction.discount || 0)} aplicado
+              Desconto de {formatCurrency(transaction.discountCents || 0)} aplicado
+            </div>
+          )}
+          {transaction.type === "credit_sale" && transaction.markupCents > 0 && (
+            <div className={styles.amountDiscount}>
+              Base {formatCurrency(transaction.baseValueCents)} + acréscimo de fiado{" "}
+              {formatCurrency(transaction.markupCents)}
             </div>
           )}
         </div>
@@ -156,19 +158,33 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
           <div className={styles.rows}>
             <div className={styles.row}>
               <span className={styles.rowKey}>Data</span>
-              <span className={styles.rowVal}>{fmtDate(transaction.date)}</span>
+              <span className={styles.rowVal}>{fmtDate(transaction.dateCivil)}</span>
             </div>
+            <div className={styles.row}>
+              <span className={styles.rowKey}>Forma de pagamento</span>
+              <span className={styles.rowVal}>
+                {PAYMENT_METHOD_LABELS[transaction.paymentMethod]}
+              </span>
+            </div>
+            {transaction.serviceCostCents !== undefined && (
+              <div className={styles.row}>
+                <span className={styles.rowKey}>Custo do serviço</span>
+                <span className={styles.rowVal}>
+                  {formatCurrency(transaction.serviceCostCents)}
+                </span>
+              </div>
+            )}
             {transaction.description && (
               <div className={styles.row}>
                 <span className={styles.rowKey}>Descrição</span>
                 <span className={styles.rowVal}>{transaction.description}</span>
               </div>
             )}
-            {transaction.isPaid && transaction.paidAt && (
+            {transaction.isPaid && transaction.paidAtCivil && (
               <div className={styles.row}>
                 <span className={styles.rowKey}>Pago em</span>
                 <span className={styles.rowVal}>
-                  {fmtDate(transaction.paidAt)}
+                  {fmtDate(transaction.paidAtCivil)}
                 </span>
               </div>
             )}
@@ -189,7 +205,7 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
                       <span className={styles.itemQty}>× {item.quantity}</span>
                     </div>
                     <span className={styles.itemTotal}>
-                      {formatCurrency(item.unitPrice * item.quantity)}
+                      {formatCurrency(item.unitPriceCents * item.quantity)}
                     </span>
                   </div>
                 ))}
@@ -201,13 +217,27 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
         {/* Footer actions */}
         <div className={styles.footer}>
           {isPending && (
-            <button
-              className={styles.btnPay}
-              onClick={handleMarkPaid}
-              disabled={loading}
-            >
-              ✓ Confirmar recebimento
-            </button>
+            <>
+              <select
+                className={styles.btnPay}
+                value={receiptMethod}
+                onChange={(e) => setReceiptMethod(e.target.value as PaymentMethod)}
+                aria-label="Forma de recebimento"
+                disabled={loading}
+              >
+                <option value="pix">Receber via Pix</option>
+                <option value="dinheiro">Receber em dinheiro</option>
+                <option value="cartao">Receber no cartão</option>
+                <option value="outro">Receber de outra forma</option>
+              </select>
+              <button
+                className={styles.btnPay}
+                onClick={handleMarkPaid}
+                disabled={loading}
+              >
+                ✓ Confirmar recebimento
+              </button>
+            </>
           )}
           <button
             className={styles.btnEdit}

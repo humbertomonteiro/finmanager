@@ -1,5 +1,5 @@
 // src/presenters/components/sections/transaction/CreateTransactionForm/index.tsx
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { useProduct } from "../../../../contexts/ProductContext";
@@ -7,7 +7,17 @@ import {
   Transaction,
   TransactionItem,
   TransactionType,
+  PAYMENT_METHOD_LABELS,
+  type PaymentMethod,
 } from "../../../../../domain/entities/Transaction";
+import { todayCivilDate } from "../../../../../domain/civilDate";
+import {
+  calculateMarkupCents,
+  moneyCentsToInput,
+  parseMoneyToCents,
+  tryParseMoneyToCents,
+} from "../../../../../domain/money";
+import type { ProductPriceUpdate } from "../../../../../domain/interfaces/TransactionRepositoryInterface";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { Product } from "../../../../../domain/entities/Product";
 import { ProductSearchInput } from "../../product/ProductSearchInput";
@@ -35,22 +45,8 @@ interface Props {
   onClose?: () => void;
 }
 
-const parseMoneyInput = (value: string): number => {
-  if (!value) return 0;
-  let c = value.trim().replace(/R\$\s?/g, "");
-  const dots = (c.match(/\./g) || []).length;
-  const commas = (c.match(/,/g) || []).length;
-  if (dots > 0 && commas > 0) {
-    if (c.lastIndexOf(".") > c.lastIndexOf(","))
-      c = c.replace(/\./g, "").replace(",", ".");
-    else c = c.replace(/,/g, "");
-  } else if (commas === 1 && c.split(",")[1]?.length <= 2) {
-    c = c.replace(",", ".");
-  } else if (commas > 1) {
-    c = c.replace(/,/g, "");
-  }
-  return parseFloat(c) || 0;
-};
+const RECEIPT_METHODS: PaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
+const MONEY_METHODS: PaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
 
 const TYPE_OPTIONS: {
   value: TransactionType;
@@ -108,13 +104,16 @@ export const CreateTransactionForm: React.FC<Props> = ({
   onClose,
 }) => {
   const { createTransaction, updateTransaction } = useTransaction();
-  const { products, fetchProducts, updateProductPricesOnly } = useProduct();
+  const { products, fetchProducts } = useProduct();
   const { customers } = useCustomer();
 
   const [type, setType] = useState<TransactionType>("sale");
   const [description, setDescription] = useState("");
   const [value, setValue] = useState("");
   const [discount, setDiscount] = useState("");
+  const [serviceCost, setServiceCost] = useState("");
+  const [dateCivil, setDateCivil] = useState(todayCivilDate());
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("pix");
   const [items, setItems] = useState<TransactionItem[]>([]);
   const [quantity, setQuantity] = useState(1);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
@@ -137,52 +136,107 @@ export const CreateTransactionForm: React.FC<Props> = ({
     "credit_service",
   ].includes(type);
   const isSaleType = type === "sale" || type === "credit_sale";
+  const isCreditType = type === "credit_sale" || type === "credit_service";
+  const isServiceType = type === "service" || type === "credit_service";
+  const editingPaidCredit = isEditing && transaction!.isCredit && !!transaction!.isPaid;
 
   useEffect(() => {
     if (transaction) {
       setType(transaction.type);
       setDescription(transaction.description || "");
-      setValue(transaction.value.toString());
-      setDiscount(transaction.discount ? transaction.discount.toString() : "");
+      setDateCivil(transaction.dateCivil);
+      setPaymentMethod(transaction.paymentMethod);
+      setValue(
+        transaction.type === "credit_service" || transaction.type === "service"
+          ? moneyCentsToInput(transaction.baseValueCents + transaction.discountCents)
+          : moneyCentsToInput(transaction.baseValueCents + transaction.discountCents)
+      );
+      setDiscount(
+        transaction.discountCents ? moneyCentsToInput(transaction.discountCents) : ""
+      );
+      setServiceCost(
+        transaction.serviceCostCents !== undefined
+          ? moneyCentsToInput(transaction.serviceCostCents)
+          : ""
+      );
       setItems(transaction.items || []);
+      if (transaction.type === "purchase") {
+        const updates: Record<string, { costPrice: string; salePrice: string }> = {};
+        for (const item of transaction.items) {
+          const product = products.find((p) => p.id === item.productId);
+          if (product) {
+            updates[item.productId] = {
+              costPrice: moneyCentsToInput(item.unitPriceCents),
+              salePrice: moneyCentsToInput(product.salePriceCents),
+            };
+          }
+        }
+        setPriceUpdates(updates);
+      }
       // Restore selected customer from transaction
       if (transaction.customerId) {
         const found = customers.find((c) => c.id === transaction.customerId);
         setSelectedCustomer(found || null);
       } else if (transaction.customerName) {
-        // Legacy: create a temporary display object without id
         const found = customers.find(
           (c) => c.name === transaction.customerName
         );
         setSelectedCustomer(found || null);
       }
     }
+    // products entra só para inicializar preços da compra em edição.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transaction, customers]);
 
-  const subtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
-  const parsedDiscount = parseMoneyInput(discount);
-  const parsedValue = parseMoneyInput(value);
-  const baseValue = needsValue // 👈 renomeado (era totalValue)
-    ? parsedValue - parsedDiscount
-    : subtotal - parsedDiscount;
+  const subtotalCents = items.reduce(
+    (s, i) => s + i.quantity * i.unitPriceCents,
+    0
+  );
+  const parsedDiscountCents = tryParseMoneyToCents(discount) ?? 0;
+  const parsedValueCents = tryParseMoneyToCents(value) ?? 0;
+  const baseValueCents = needsValue
+    ? parsedValueCents - parsedDiscountCents
+    : subtotalCents - parsedDiscountCents;
 
-  const creditMarkup = // 👈 novo
-    type === "credit_sale" ? Number((baseValue * 0.1).toFixed(2)) : 0;
+  const creditMarkupCents =
+    type === "credit_sale" && baseValueCents > 0
+      ? calculateMarkupCents(baseValueCents, 10)
+      : 0;
 
-  const totalValue = baseValue + creditMarkup; // 👈 valor final exibido, já com acréscimo
+  const totalValueCents = baseValueCents + creditMarkupCents;
+
+  const originalQuantities = useMemo(() => {
+    const map = new Map<string, number>();
+    if (transaction) {
+      for (const item of transaction.items) {
+        map.set(item.productId, (map.get(item.productId) ?? 0) + item.quantity);
+      }
+    }
+    return map;
+  }, [transaction]);
 
   const handleTypeChange = (t: TransactionType) => {
     setType(t);
     setItems([]);
     setDiscount("");
     setValue("");
+    setServiceCost("");
+    setPaymentMethod(
+      t === "credit_sale" || t === "credit_service" ? "fiado" : "pix"
+    );
     setSelectedCustomer(null);
     setError("");
     setPriceUpdates({});
   };
 
   const handleProductSelect = (product: Product) => {
-    const unitPrice = isSaleType ? product.salePrice : product.costPrice;
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      setError("A quantidade precisa ser maior que zero.");
+      return;
+    }
+    const unitPriceCents = isSaleType
+      ? product.salePriceCents
+      : product.costPriceCents;
     const existing = items.findIndex((i) => i.productId === product.id);
     if (existing >= 0) {
       setItems((prev) =>
@@ -194,7 +248,13 @@ export const CreateTransactionForm: React.FC<Props> = ({
       );
     } else {
       setItems((prev) => [
-        { productId: product.id!, name: product.name, quantity, unitPrice },
+        {
+          productId: product.id!,
+          name: product.name,
+          quantity,
+          unitPriceCents,
+          unitCostCents: product.costPriceCents,
+        },
         ...prev,
       ]);
       // Inicializa campos de preço para compras
@@ -202,8 +262,8 @@ export const CreateTransactionForm: React.FC<Props> = ({
         setPriceUpdates((prev) => ({
           ...prev,
           [product.id!]: {
-            costPrice: product.costPrice.toString(),
-            salePrice: product.salePrice.toString(),
+            costPrice: moneyCentsToInput(product.costPriceCents),
+            salePrice: moneyCentsToInput(product.salePriceCents),
           },
         }));
       }
@@ -232,16 +292,18 @@ export const CreateTransactionForm: React.FC<Props> = ({
       ...prev,
       [productId]: { ...prev[productId], [field]: val },
     }));
-    // Mantém unitPrice do item em sincronia com o novo custo
+    // Mantém unitPriceCents do item em sincronia com o novo custo
     if (field === "costPrice") {
-      const parsed = parseMoneyInput(val);
-      setItems((prev) =>
-        prev.map((item) =>
-          item.productId === productId
-            ? { ...item, unitPrice: parsed || item.unitPrice }
-            : item
-        )
-      );
+      const parsed = tryParseMoneyToCents(val);
+      if (parsed !== null) {
+        setItems((prev) =>
+          prev.map((item) =>
+            item.productId === productId
+              ? { ...item, unitPriceCents: parsed, unitCostCents: parsed }
+              : item
+          )
+        );
+      }
     }
   };
 
@@ -251,70 +313,115 @@ export const CreateTransactionForm: React.FC<Props> = ({
     setError("");
 
     try {
-      // Stock validation
+      const discountCents = discount.trim()
+        ? parseMoneyToCents(discount)
+        : 0;
+      const grossValueCents = needsValue ? parseMoneyToCents(value) : 0;
+      const serviceCostCents =
+        isServiceType && serviceCost.trim()
+          ? parseMoneyToCents(serviceCost)
+          : undefined;
+
+      const computedBaseCents = needsValue
+        ? grossValueCents - discountCents
+        : subtotalCents - discountCents;
+
+      if (computedBaseCents <= 0) {
+        throw new Error("O valor total deve ser maior que zero.");
+      }
+      if (discountCents < 0) {
+        throw new Error("O desconto não pode ser negativo.");
+      }
+
+      // Validação de estoque considerando a edição: a quantidade que a
+      // própria transação já reservou volta a ficar disponível.
       if (isSaleType) {
+        const wanted = new Map<string, number>();
         for (const item of items) {
-          const prod = products.find((p) => p.id === item.productId);
-          if (prod && (prod.stock ?? 0) < item.quantity) {
+          wanted.set(item.productId, (wanted.get(item.productId) ?? 0) + item.quantity);
+        }
+        for (const [productId, qty] of wanted) {
+          const prod = products.find((p) => p.id === productId);
+          if (!prod) throw new Error("Um dos produtos não foi encontrado.");
+          const available = (prod.stock ?? 0) + (originalQuantities.get(productId) ?? 0);
+          if (available < qty) {
             throw new Error(
-              `Estoque insuficiente para "${prod.name}". Disponível: ${prod.stock}, Solicitado: ${item.quantity}`
+              `Estoque insuficiente para "${prod.name}". Disponível: ${available}, solicitado: ${qty}.`
+            );
+          }
+        }
+      }
+      if (type === "purchase" && isEditing) {
+        const wanted = new Map<string, number>();
+        for (const item of items) {
+          wanted.set(item.productId, (wanted.get(item.productId) ?? 0) + item.quantity);
+        }
+        for (const [productId, originalQty] of originalQuantities) {
+          const prod = products.find((p) => p.id === productId);
+          if (!prod) continue;
+          const reduction = originalQty - (wanted.get(productId) ?? 0);
+          if (reduction > (prod.stock ?? 0)) {
+            throw new Error(
+              `Não é possível reduzir a compra de "${prod.name}": parte do estoque já foi vendida.`
             );
           }
         }
       }
 
-      const isCreditType = type === "credit_sale" || type === "credit_service";
       if (isCreditType && !selectedCustomer) {
         throw new Error("Selecione ou cadastre um cliente para venda fiado.");
       }
 
-      const finalValue = needsValue
-        ? parsedValue - parsedDiscount
-        : subtotal - parsedDiscount;
-
-      if (finalValue <= 0 && type !== "adjustment") {
-        throw new Error("O valor total deve ser maior que zero.");
+      const priceUpdateList: ProductPriceUpdate[] = [];
+      if (type === "purchase") {
+        for (const [productId, prices] of Object.entries(priceUpdates)) {
+          const product = products.find((p) => p.id === productId);
+          if (!product) continue;
+          if (!items.some((item) => item.productId === productId)) continue;
+          const newCostCents = parseMoneyToCents(prices.costPrice);
+          const newSaleCents = parseMoneyToCents(prices.salePrice);
+          if (
+            newCostCents !== product.costPriceCents ||
+            newSaleCents !== product.salePriceCents
+          ) {
+            priceUpdateList.push({
+              productId,
+              costPriceCents: newCostCents,
+              salePriceCents: newSaleCents,
+            });
+          }
+        }
       }
 
       const tx = new Transaction({
         id: isEditing ? transaction!.id : undefined,
+        userId: isEditing ? transaction!.userId : undefined,
         type,
         description: description || "",
-        value: finalValue,
+        valueCents: computedBaseCents,
+        baseValueCents: computedBaseCents,
         items: hasProducts ? items : [],
-        discount: parsedDiscount || 0,
+        discountCents,
+        date: dateCivil,
+        paymentMethod,
+        serviceCostCents,
         customerName: isCreditType ? selectedCustomer!.name : undefined,
         customerId:
           isCreditType && selectedCustomer?.id
             ? selectedCustomer.id
             : undefined,
-        isPaid: isCreditType ? false : true,
+        // Na edição, o caso de uso preserva o status original; aqui
+        // passamos o estado atual apenas como referência inicial.
+        isPaid: isEditing ? transaction!.isPaid : isCreditType ? false : true,
+        paidAt: isEditing ? transaction!.paidAtCivil : undefined,
+        markupApplied: false,
+        markupCents: 0,
       });
 
       if (isEditing) {
-        await updateTransaction(tx);
+        await updateTransaction(tx, priceUpdateList);
       } else {
-        await createTransaction(tx);
-      }
-
-      // Atualiza preços dos produtos comprados se houve alteração
-      // Usa updateProductPricesOnly para não sobrescrever o estoque recém atualizado pelo usecase
-      if (type === "purchase" && Object.keys(priceUpdates).length > 0) {
-        for (const [productId, prices] of Object.entries(priceUpdates)) {
-          const product = products.find((p) => p.id === productId);
-          if (!product) continue;
-          const newCost = parseMoneyInput(prices.costPrice);
-          const newSale = parseMoneyInput(prices.salePrice);
-          const costChanged = newCost > 0 && newCost !== product.costPrice;
-          const saleChanged = newSale > 0 && newSale !== product.salePrice;
-          if (costChanged || saleChanged) {
-            await updateProductPricesOnly(
-              productId,
-              newCost > 0 ? newCost : product.costPrice,
-              newSale > 0 ? newSale : product.salePrice
-            );
-          }
-        }
+        await createTransaction(tx, priceUpdateList);
       }
 
       await fetchProducts();
@@ -432,6 +539,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
               </label>
               <input
                 type="text"
+                inputMode="decimal"
                 className={styles.input}
                 placeholder="0,00"
                 value={value}
@@ -439,11 +547,26 @@ export const CreateTransactionForm: React.FC<Props> = ({
                 required
               />
             </div>
+            {isServiceType && (
+              <div className={styles.formGroup}>
+                <label className={styles.label}>
+                  Custo do serviço (R$, opcional)
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className={styles.input}
+                  placeholder="Ex.: papel, tinta, encadernação"
+                  value={serviceCost}
+                  onChange={(e) => setServiceCost(e.target.value)}
+                />
+              </div>
+            )}
           </div>
         )}
 
-        {/* Products section */}
-        {hasProducts && !isEditing && (
+        {/* Products section (também na edição: itens ajustam o estoque) */}
+        {hasProducts && (
           <div className={styles.section}>
             <div className={styles.sectionTitle}>Produtos</div>
             <div className={styles.formRow}>
@@ -481,6 +604,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
                 }
                 onRemoveItem={handleRemoveItem}
                 applyCreditMarkup={type === "credit_sale"}
+                reservedQuantities={originalQuantities}
               />
             )}
 
@@ -556,6 +680,60 @@ export const CreateTransactionForm: React.FC<Props> = ({
           </div>
         )}
 
+        {/* Data e forma de pagamento */}
+        <div className={styles.section}>
+          <div className={styles.sectionTitle}>Data e pagamento</div>
+          <div className={styles.formRow}>
+            <div className={styles.formGroup}>
+              <label className={styles.label} htmlFor="transaction-date">Data do lançamento *</label>
+              <input
+                id="transaction-date"
+                type="date"
+                className={styles.input}
+                value={dateCivil}
+                max={todayCivilDate()}
+                onChange={(e) => setDateCivil(e.target.value)}
+                required
+              />
+            </div>
+            <div className={styles.formGroup}>
+              <label className={styles.label} htmlFor="payment-method">
+                {editingPaidCredit ? "Recebido via" : "Forma de pagamento *"}
+              </label>
+              {isCreditType && !editingPaidCredit ? (
+                <input
+                  type="text"
+                  className={styles.input}
+                  value="Fiado (receber depois)"
+                  disabled
+                  readOnly
+                />
+              ) : (
+                <select
+                  id="payment-method"
+                  className={styles.input}
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                >
+                  {paymentMethod === "nao_informado" && (
+                    <option value="nao_informado">Não informado (registro antigo)</option>
+                  )}
+                  {(editingPaidCredit ? RECEIPT_METHODS : MONEY_METHODS).map((method) => (
+                    <option key={method} value={method}>
+                      {PAYMENT_METHOD_LABELS[method]}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+          {editingPaidCredit && (
+            <p className={styles.priceUpdateHint}>
+              Este fiado já foi recebido; editar não reabre o recebimento.
+            </p>
+          )}
+        </div>
+
         {/* Discount + description */}
         <div className={styles.section}>
           {["sale", "credit_sale", "purchase", "service"].includes(type) && (
@@ -583,38 +761,38 @@ export const CreateTransactionForm: React.FC<Props> = ({
         </div>
 
         {/* Summary */}
-        {(hasProducts ? items.length > 0 : parsedValue > 0) && (
+        {(hasProducts ? items.length > 0 : parsedValueCents > 0) && (
           <div className={styles.summary}>
             {hasProducts && (
               <div className={styles.summaryRow}>
                 <span className={styles.summaryLabel}>Subtotal</span>
                 <span className={styles.summaryValue}>
-                  {formatCurrency(subtotal)}
+                  {formatCurrency(subtotalCents)}
                 </span>
               </div>
             )}
-            {parsedDiscount > 0 && (
+            {parsedDiscountCents > 0 && (
               <div className={styles.summaryRow}>
                 <span className={styles.summaryLabel}>Desconto</span>
                 <span className={`${styles.summaryValue} ${styles.discount}`}>
-                  − {formatCurrency(parsedDiscount)}
+                  − {formatCurrency(parsedDiscountCents)}
                 </span>
               </div>
             )}
-            {creditMarkup > 0 && (
+            {creditMarkupCents > 0 && (
               <div className={styles.summaryRow}>
                 <span className={styles.summaryLabel}>
                   Acréscimo fiado (10%)
                 </span>
                 <span className={styles.summaryValue}>
-                  + {formatCurrency(creditMarkup)}
+                  + {formatCurrency(creditMarkupCents)}
                 </span>
               </div>
             )}
             <div className={`${styles.summaryRow} ${styles.summaryTotal}`}>
               <span className={styles.summaryLabel}>Total</span>
               <span className={styles.summaryValueTotal}>
-                {formatCurrency(totalValue)}
+                {formatCurrency(totalValueCents)}
               </span>
             </div>
           </div>
@@ -659,7 +837,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
             disabled={
               loading ||
               (hasProducts && items.length === 0) ||
-              (needsValue && !parsedValue)
+              (needsValue && !parsedValueCents)
             }
           >
             {loading

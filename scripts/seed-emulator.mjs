@@ -45,11 +45,17 @@ try {
 }
 
 const now = new Date().toISOString();
+const todayCivil = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Fortaleza",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+}).format(new Date());
 const products = [
-  { id: "seed-prod-1", name: "Caderno pautado 96 folhas", code: 101, costPrice: 6.5, salePrice: 12, supplier: "Papelaria Central", stock: 48 },
-  { id: "seed-prod-2", name: "Caneta esferográfica azul", code: 102, costPrice: 1.2, salePrice: 3, supplier: "Papelaria Central", stock: 120 },
-  { id: "seed-prod-3", name: "Lápis de cor 12 cores", code: 103, costPrice: 9, salePrice: 18, supplier: "Distribuidora Escolar", stock: 8 },
-  { id: "seed-prod-4", name: "Papel A4 500 folhas", code: 104, costPrice: 22, salePrice: 35, supplier: "Distribuidora Escolar", stock: 15 },
+  { id: "seed-prod-1", name: "Caderno pautado 96 folhas", code: 101, costPriceCents: 650, salePriceCents: 1200, supplier: "Papelaria Central", stock: 48 },
+  { id: "seed-prod-2", name: "Caneta esferográfica azul", code: 102, costPriceCents: 120, salePriceCents: 300, supplier: "Papelaria Central", stock: 120 },
+  { id: "seed-prod-3", name: "Lápis de cor 12 cores", code: 103, costPriceCents: 900, salePriceCents: 1800, supplier: "Distribuidora Escolar", stock: 8 },
+  { id: "seed-prod-4", name: "Papel A4 500 folhas", code: 104, costPriceCents: 2200, salePriceCents: 3500, supplier: "Distribuidora Escolar", stock: 15 },
 ];
 for (const p of products) {
   await setDoc(doc(db, "products", p.id), { ...p, userId: uid, createdAt: now, updatedAt: now });
@@ -65,27 +71,32 @@ for (const c of customers) {
 
 const transactions = [
   {
-    id: "seed-tx-1", type: "sale", value: 27, discount: 0, isPaid: true,
+    id: "seed-tx-1", type: "sale", valueCents: 2700, baseValueCents: 2700, discountCents: 0,
+    markupCents: 0, markupApplied: false, isPaid: true, paymentMethod: "pix",
     items: [
-      { productId: "seed-prod-1", name: "Caderno pautado 96 folhas", quantity: 2, unitPrice: 12 },
-      { productId: "seed-prod-2", name: "Caneta esferográfica azul", quantity: 1, unitPrice: 3 },
+      { productId: "seed-prod-1", name: "Caderno pautado 96 folhas", quantity: 2, unitPriceCents: 1200, unitCostCents: 650 },
+      { productId: "seed-prod-2", name: "Caneta esferográfica azul", quantity: 1, unitPriceCents: 300, unitCostCents: 120 },
     ],
-    date: now, updatedAt: now,
+    date: todayCivil, updatedAt: now,
   },
   {
-    id: "seed-tx-2", type: "service", value: 45, description: "Impressão colorida — trabalho escolar", isPaid: true,
-    date: now, updatedAt: now,
+    id: "seed-tx-2", type: "service", valueCents: 4500, baseValueCents: 4500, discountCents: 0,
+    markupCents: 0, markupApplied: false, serviceCostCents: 1500,
+    description: "Impressão colorida — trabalho escolar", isPaid: true, paymentMethod: "dinheiro",
+    date: todayCivil, updatedAt: now,
   },
   {
-    id: "seed-tx-3", type: "credit_sale", value: 19.8, customerName: "Maria Souza", customerId: "seed-cust-1",
-    isPaid: false, markupApplied: true,
-    items: [{ productId: "seed-prod-3", name: "Lápis de cor 12 cores", quantity: 1, unitPrice: 18 }],
-    date: now, updatedAt: now,
+    id: "seed-tx-3", type: "credit_sale", valueCents: 1980, baseValueCents: 1800,
+    discountCents: 0, markupCents: 180, customerName: "Maria Souza", customerId: "seed-cust-1",
+    isPaid: false, markupApplied: true, paymentMethod: "fiado",
+    items: [{ productId: "seed-prod-3", name: "Lápis de cor 12 cores", quantity: 1, unitPriceCents: 1800, unitCostCents: 900 }],
+    date: todayCivil, updatedAt: now,
   },
   {
-    id: "seed-tx-4", type: "purchase", value: 130, description: "Compra de cadernos", isPaid: true,
-    items: [{ productId: "seed-prod-1", name: "Caderno pautado 96 folhas", quantity: 20, unitPrice: 6.5 }],
-    date: now, updatedAt: now,
+    id: "seed-tx-4", type: "purchase", valueCents: 13000, baseValueCents: 13000, discountCents: 0,
+    markupCents: 0, markupApplied: false, description: "Compra de cadernos", isPaid: true, paymentMethod: "pix",
+    items: [{ productId: "seed-prod-1", name: "Caderno pautado 96 folhas", quantity: 20, unitPriceCents: 650, unitCostCents: 650 }],
+    date: todayCivil, updatedAt: now,
   },
 ];
 for (const t of transactions) {

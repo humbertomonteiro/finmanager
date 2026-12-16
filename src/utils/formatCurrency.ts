@@ -1,8 +1,11 @@
-export function formatCurrency(value: number): string {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value);
+import { formatMoneyCents } from "../domain/money";
+
+/**
+ * Formata um valor em centavos inteiros como moeda pt-BR.
+ * (Antes recebia reais em float; agora todo o sistema usa centavos.)
+ */
+export function formatCurrency(cents: number): string {
+  return formatMoneyCents(cents);
 }
+
+export { formatMoneyCents };

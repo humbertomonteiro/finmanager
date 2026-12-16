@@ -25,7 +25,7 @@ describe("backupFormat", () => {
     const backup = sample();
     const parsed = parseBackup(JSON.stringify(backup));
     expect(parsed.app).toBe("finmanager");
-    expect(parsed.version).toBe(1);
+    expect(parsed.version).toBe(2);
     expect(backupCounts(parsed)).toEqual({
       products: 1,
       customers: 1,

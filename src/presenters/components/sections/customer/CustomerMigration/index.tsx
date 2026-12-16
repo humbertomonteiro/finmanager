@@ -42,7 +42,7 @@ export const CustomerMigration: React.FC = () => {
     return Array.from(map.entries())
       .map(([key, val]) => ({ key, ...val }))
       .sort((a, b) =>
-        b.txs.reduce((s, t) => s + t.value, 0) - a.txs.reduce((s, t) => s + t.value, 0)
+        b.txs.reduce((s, t) => s + t.valueCents, 0) - a.txs.reduce((s, t) => s + t.valueCents, 0)
       );
   }, [orphanCredits]);
 
@@ -123,7 +123,7 @@ export const CustomerMigration: React.FC = () => {
           const action = actions[group.key];
           const isDone = action?.status === "done";
           const isLoading = action?.status === "loading";
-          const totalValue = group.txs.reduce((s, t) => s + t.value, 0);
+          const totalValue = group.txs.reduce((s, t) => s + t.valueCents, 0);
           const pendingCount = group.txs.filter((t) => !t.isPaid).length;
 
           return (
@@ -214,7 +214,7 @@ export const CustomerMigration: React.FC = () => {
                       <span className={styles.txPreviewDate}>
                         {t.date ? new Date(t.date).toLocaleDateString("pt-BR") : "—"}
                       </span>
-                      <span className={styles.txPreviewValue}>{formatCurrency(t.value)}</span>
+                      <span className={styles.txPreviewValue}>{formatCurrency(t.valueCents)}</span>
                     </div>
                   ))}
                 </div>

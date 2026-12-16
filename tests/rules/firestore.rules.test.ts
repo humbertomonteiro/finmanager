@@ -124,4 +124,63 @@ describe("firestore.rules — dono-only", () => {
       setDoc(doc(db, "colecao-inventada", "x1"), { userId: "dono-1" })
     );
   });
+
+  it("produto em centavos inteiros é aceito; centavo quebrado ou negativo, não", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const centsProduct = {
+      name: "Caderno pautado",
+      costPriceCents: 500,
+      salePriceCents: 1000,
+      stock: 20,
+      userId: "dono-1",
+    };
+    await assertSucceeds(setDoc(doc(db, "products", "pc1"), centsProduct));
+    await assertFails(
+      setDoc(doc(db, "products", "pc2"), { ...centsProduct, salePriceCents: 10.5 })
+    );
+    await assertFails(
+      setDoc(doc(db, "products", "pc3"), { ...centsProduct, costPriceCents: -1 })
+    );
+  });
+
+  it("transação em centavos com forma de pagamento é aceita; forma inválida, não", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const centsTx = {
+      type: "credit_sale",
+      valueCents: 2750,
+      baseValueCents: 2500,
+      markupCents: 250,
+      markupApplied: true,
+      discountCents: 0,
+      paymentMethod: "fiado",
+      isPaid: false,
+      userId: "dono-1",
+      date: "2026-12-14",
+      items: [
+        { productId: "p1", name: "Caderno", quantity: 1, unitPriceCents: 2500, unitCostCents: 500 },
+      ],
+    };
+    await assertSucceeds(setDoc(doc(db, "transactions", "tc1"), centsTx));
+    await assertFails(
+      setDoc(doc(db, "transactions", "tc2"), { ...centsTx, paymentMethod: "cheque" })
+    );
+    await assertFails(
+      setDoc(doc(db, "transactions", "tc3"), { ...centsTx, valueCents: 27.5 })
+    );
+    await assertFails(
+      setDoc(doc(db, "transactions", "tc4"), { ...centsTx, valueCents: 0 })
+    );
+    // Ajuste de estoque pode ter valor zero.
+    await assertSucceeds(
+      setDoc(doc(db, "transactions", "tc5"), {
+        type: "adjustment",
+        valueCents: 0,
+        baseValueCents: 0,
+        paymentMethod: "nao_informado",
+        userId: "dono-1",
+        date: "2026-12-14",
+        items: [{ productId: "p1", name: "Caderno", quantity: -1, unitPriceCents: 0 }],
+      })
+    );
+  });
 });

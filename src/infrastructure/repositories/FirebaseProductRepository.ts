@@ -8,11 +8,13 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
 } from "firebase/firestore";
 import { db } from "../../infrastructure/config/firebaseConfig";
-import { Product, type ProductProps } from "../../domain/entities/Product";
+import { Product } from "../../domain/entities/Product";
 import type { IProductRepository } from "../../domain/interfaces/ProductReposiryInterface";
-import { assertOwned, cleanObject, parseDateValue, requireUid, type UidProvider } from "./owner";
+import { assertOwned, requireUid, type UidProvider } from "./owner";
+import { productFromFirestore, productToFirestore } from "./moneyMapping";
 
 export class ProductRepository implements IProductRepository {
   private readonly collectionName = "products";
@@ -25,16 +27,20 @@ export class ProductRepository implements IProductRepository {
       throw new Error("Não é possível salvar um produto de outra conta.");
     }
     try {
-      const productDTO = product.toDTO();
       const docRef = product.id
         ? doc(db, this.collectionName, product.id)
         : doc(collection(db, this.collectionName));
-      const cleanedDTO = cleanObject({ ...productDTO, userId: uid });
-      await setDoc(docRef, cleanedDTO, { merge: true });
+      if (product.id) {
+        const snap = await getDoc(docRef);
+        if (snap.exists()) assertOwned(snap.data(), uid);
+      }
+      await setDoc(docRef, productToFirestore(product, uid));
       return docRef.id;
     } catch (error) {
       console.error("Erro ao criar produto:", error);
-      throw new Error("Erro ao salvar o produto. Tente novamente.");
+      throw error instanceof Error
+        ? error
+        : new Error("Erro ao salvar o produto. Tente novamente.");
     }
   }
 
@@ -45,7 +51,7 @@ export class ProductRepository implements IProductRepository {
       if (!docSnap.exists()) return null;
       const data = docSnap.data();
       if (data.userId !== uid) return null;
-      return this.mapProductData(data, docSnap.id);
+      return productFromFirestore(data, docSnap.id);
     } catch (error) {
       console.error(`Erro ao buscar produto ${id}:`, error);
       throw new Error("Erro ao buscar o produto.");
@@ -60,7 +66,7 @@ export class ProductRepository implements IProductRepository {
         where("userId", "==", uid)
       );
       const querySnapshot = await getDocs(q);
-      return querySnapshot.docs.map((d) => this.mapProductData(d.data(), d.id));
+      return querySnapshot.docs.map((d) => productFromFirestore(d.data(), d.id));
     } catch (error) {
       console.error("Erro ao buscar produtos:", error);
       throw new Error("Erro ao carregar os produtos.");
@@ -78,8 +84,7 @@ export class ProductRepository implements IProductRepository {
       const snap = await getDoc(docRef);
       if (!snap.exists()) throw new Error("Produto não encontrado.");
       assertOwned(snap.data(), uid);
-      const cleanedDTO = cleanObject({ ...product.toDTO(), userId: uid });
-      await updateDoc(docRef, cleanedDTO);
+      await setDoc(docRef, productToFirestore(product, uid));
     } catch (error) {
       console.error(`Erro ao atualizar produto ${product.id}:`, error);
       throw error instanceof Error
@@ -90,8 +95,8 @@ export class ProductRepository implements IProductRepository {
 
   async updatePricesOnly(
     id: string,
-    costPrice: number,
-    salePrice: number
+    costPriceCents: number,
+    salePriceCents: number
   ): Promise<void> {
     const uid = requireUid(this.getUid);
     try {
@@ -99,9 +104,17 @@ export class ProductRepository implements IProductRepository {
       const snap = await getDoc(docRef);
       if (!snap.exists()) throw new Error("Produto não encontrado.");
       assertOwned(snap.data(), uid);
+      const current = productFromFirestore(snap.data(), id);
+      current.changePrices(costPriceCents, salePriceCents);
       await updateDoc(docRef, {
-        costPrice,
-        salePrice,
+        costPriceCents,
+        salePriceCents,
+        ...(current.lastSalePriceCents !== undefined
+          ? { lastSalePriceCents: current.lastSalePriceCents }
+          : {}),
+        costPrice: deleteField(),
+        salePrice: deleteField(),
+        lastSalePrice: deleteField(),
         updatedAt: new Date().toISOString(),
       });
     } catch (error) {
@@ -126,16 +139,5 @@ export class ProductRepository implements IProductRepository {
         ? error
         : new Error("Erro ao excluir o produto.");
     }
-  }
-
-  private mapProductData(data: Record<string, unknown>, id: string): Product {
-    const createdAt = parseDateValue(data.createdAt);
-    const updatedAt = parseDateValue(data.updatedAt);
-    return new Product({
-      ...(data as unknown as ProductProps),
-      id,
-      createdAt,
-      updatedAt,
-    });
   }
 }

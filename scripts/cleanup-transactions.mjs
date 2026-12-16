@@ -91,7 +91,12 @@ async function main() {
   console.log(`⚠️  ${toRevert.length} fiado(s) seriam revertidos para NÃO PAGO:\n`);
   toRevert.forEach((docSnap, i) => {
     const d = docSnap.data();
-    const valor = typeof d.value === "number" ? `R$ ${d.value.toFixed(2)}` : "?";
+    const valor =
+      typeof d.valueCents === "number"
+        ? `R$ ${(d.valueCents / 100).toFixed(2)}`
+        : typeof d.value === "number"
+          ? `R$ ${d.value.toFixed(2)} (legado)`
+          : "?";
     const client = d.customerName || d.description || "—";
     console.log(`  ${i + 1}. ${String(client).padEnd(20)} ${valor.padStart(12)}  pago em: ${d.paidAt}`);
   });

@@ -7,20 +7,27 @@ import React, {
   useState,
 } from "react";
 import { TransactionRepository } from "../../infrastructure/repositories/FirebaseTransactionRepository";
-import { ProductRepository } from "../../infrastructure/repositories/FirebaseProductRepository";
 import { TransactionService } from "../../domain/services/TransactionService";
 import { CreateTransactionUsecase } from "../../domain/usecases/CreateTransactionUsecase";
+import { UpdateTransactionUsecase } from "../../domain/usecases/UpdateTransactionUsecase";
 import { DeleteTransactionUsecase } from "../../domain/usecases/DeleteTransactionUsecase";
-import { Transaction } from "../../domain/entities/Transaction";
+import type { ProductPriceUpdate } from "../../domain/interfaces/TransactionRepositoryInterface";
+import { Transaction, type PaymentMethod } from "../../domain/entities/Transaction";
 import { useAuth } from "./AuthContext";
 
 type TransactionContextType = {
   transactions: Transaction[];
   fetchTransactions: () => Promise<void>;
-  createTransaction: (transaction: Transaction) => Promise<string>;
-  deleteTransaction: (transaction: Transaction) => Promise<string | void>;
-  updateTransaction: (transaction: Transaction) => Promise<void>;
-  markAsPaid: (transactionId: string) => Promise<void>;
+  createTransaction: (
+    transaction: Transaction,
+    priceUpdates?: ProductPriceUpdate[]
+  ) => Promise<string>;
+  deleteTransaction: (transaction: Transaction) => Promise<void>;
+  updateTransaction: (
+    transaction: Transaction,
+    priceUpdates?: ProductPriceUpdate[]
+  ) => Promise<void>;
+  markAsPaid: (transactionId: string, paymentMethod?: PaymentMethod) => Promise<void>;
 };
 
 export const TransactionContext = createContext<
@@ -37,18 +44,12 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
   const deps = useMemo(() => {
     const getUid = () => uid;
     const transactionRepository = new TransactionRepository(getUid);
-    const productRepository = new ProductRepository(getUid);
     return {
       transactionRepository,
       transactionService: new TransactionService(transactionRepository),
-      createTransactionUsecase: new CreateTransactionUsecase(
-        transactionRepository,
-        productRepository
-      ),
-      deleteTransactionUsecase: new DeleteTransactionUsecase(
-        transactionRepository,
-        productRepository
-      ),
+      createTransactionUsecase: new CreateTransactionUsecase(transactionRepository),
+      updateTransactionUsecase: new UpdateTransactionUsecase(transactionRepository),
+      deleteTransactionUsecase: new DeleteTransactionUsecase(transactionRepository),
     };
   }, [uid]);
 
@@ -62,9 +63,11 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [deps, uid]);
 
   const createTransaction = useCallback(
-    async (transaction: Transaction) => {
-      const transactionId =
-        await deps.createTransactionUsecase.execute(transaction);
+    async (transaction: Transaction, priceUpdates: ProductPriceUpdate[] = []) => {
+      const transactionId = await deps.createTransactionUsecase.execute(
+        transaction,
+        priceUpdates
+      );
       await fetchTransactions();
       return transactionId;
     },
@@ -73,25 +76,23 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const deleteTransaction = useCallback(
     async (transaction: Transaction) => {
-      const transactionId =
-        await deps.deleteTransactionUsecase.execute(transaction);
+      await deps.deleteTransactionUsecase.execute(transaction);
       await fetchTransactions();
-      return transactionId;
     },
     [deps, fetchTransactions]
   );
 
   const updateTransaction = useCallback(
-    async (transaction: Transaction) => {
-      await deps.transactionService.update(transaction);
+    async (transaction: Transaction, priceUpdates: ProductPriceUpdate[] = []) => {
+      await deps.updateTransactionUsecase.execute(transaction, priceUpdates);
       await fetchTransactions();
     },
     [deps, fetchTransactions]
   );
 
   const markAsPaid = useCallback(
-    async (transactionId: string) => {
-      await deps.transactionRepository.markAsPaid(transactionId);
+    async (transactionId: string, paymentMethod: PaymentMethod = "pix") => {
+      await deps.transactionRepository.markAsPaid(transactionId, paymentMethod);
       await fetchTransactions();
     },
     [deps, fetchTransactions]

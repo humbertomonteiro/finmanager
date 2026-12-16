@@ -31,8 +31,8 @@ export const CustomersList: React.FC = () => {
       const paid = linked.filter((t) => t.isPaid);
       return {
         customer: c,
-        totalPending: pending.reduce((s, t) => s + t.value, 0),
-        totalPaid: paid.reduce((s, t) => s + t.value, 0),
+        totalPending: pending.reduce((s, t) => s + t.valueCents, 0),
+        totalPaid: paid.reduce((s, t) => s + t.valueCents, 0),
         pendingCount: pending.length,
         paidCount: paid.length,
         transactions: linked,
@@ -220,7 +220,7 @@ export const CustomersList: React.FC = () => {
                                 </div>
                               </div>
                               <div className={`${styles.txAmount} ${t.isPaid ? styles.txAmountPaid : styles.txAmountPending}`}>
-                                {formatCurrency(t.value)}
+                                {formatCurrency(t.valueCents)}
                               </div>
                             </div>
                           ))}

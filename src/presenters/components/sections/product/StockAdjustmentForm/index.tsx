@@ -139,7 +139,7 @@ export const StockAdjustmentForm: React.FC<Props> = () => {
 
                 {/* Price */}
                 <div className={styles.prodPrice}>
-                  {formatCurrency(p.salePrice)}
+                  {formatCurrency(p.salePriceCents)}
                 </div>
 
                 {/* Adjust control */}
