@@ -26,12 +26,15 @@ import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./createTransactionForm.module.css";
 
 import { CustomerSearchInput } from "../../customer/CustomerSearchInput";
-import { CreateCustomerForm } from "../../customer/CreateCustomerForm";
 import { useCustomer } from "../../../../contexts/CustomerContext";
+import { useOrders } from "../../../../contexts/OrderContext";
+import { CreateOrderForm } from "../../order/CreateOrderForm";
+import { rankRecentCustomerIds } from "../../../../../domain/services/customerSearch";
 import { useSettings } from "../../../../contexts/SettingsContext";
 import { Customer } from "../../../../../domain/entities/Customer";
 import { GrTransaction } from "react-icons/gr";
 import { IoClose } from "react-icons/io5";
+import { FaClipboardList } from "react-icons/fa";
 import { TbMoneybag, TbReportMoney } from "react-icons/tb";
 import { IoCartOutline } from "react-icons/io5";
 import {
@@ -49,8 +52,11 @@ interface Props {
 const RECEIPT_METHODS: PaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
 const MONEY_METHODS: PaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
 
+/** Tipos do painel de novo registro: transações + pedido da gráfica. */
+type RegisterType = TransactionType | "order";
+
 const TYPE_OPTIONS: {
-  value: TransactionType;
+  value: RegisterType;
   label: string;
   icon: React.ReactNode;
   desc: string;
@@ -72,6 +78,12 @@ const TYPE_OPTIONS: {
     label: "Serviço Fiado",
     icon: <FaHandshake />,
     desc: "Pagar depois",
+  },
+  {
+    value: "order",
+    label: "Pedido",
+    icon: <FaClipboardList />,
+    desc: "Pedido da gráfica",
   },
   {
     value: "purchase",
@@ -104,12 +116,14 @@ export const CreateTransactionForm: React.FC<Props> = ({
   handleActiveView,
   onClose,
 }) => {
-  const { createTransaction, updateTransaction } = useTransaction();
+  const { transactions, createTransaction, updateTransaction } =
+    useTransaction();
   const { products, fetchProducts } = useProduct();
-  const { customers } = useCustomer();
+  const { customers, createCustomer } = useCustomer();
+  const { orders } = useOrders();
   const { settings } = useSettings();
 
-  const [type, setType] = useState<TransactionType>("sale");
+  const [type, setType] = useState<RegisterType>("sale");
   const [description, setDescription] = useState("");
   const [value, setValue] = useState("");
   const [discount, setDiscount] = useState("");
@@ -123,7 +137,6 @@ export const CreateTransactionForm: React.FC<Props> = ({
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
     null
   );
-  const [showCreateCustomer, setShowCreateCustomer] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   // Preços a atualizar no cadastro ao salvar uma compra
@@ -132,6 +145,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
   >({});
 
   const isEditing = !!transaction;
+  const isOrderMode = !isEditing && type === "order";
   const hasProducts = ["sale", "credit_sale", "purchase"].includes(type);
   const needsValue = [
     "aporte",
@@ -142,6 +156,37 @@ export const CreateTransactionForm: React.FC<Props> = ({
   const isSaleType = type === "sale" || type === "credit_sale";
   const isCreditType = type === "credit_sale" || type === "credit_service";
   const isServiceType = type === "service" || type === "credit_service";
+  /** Tipos que registram cliente: obrigatório no fiado, opcional nos demais. */
+  const hasCustomer = [
+    "sale",
+    "credit_sale",
+    "service",
+    "credit_service",
+  ].includes(type);
+
+  const recentCustomerIds = useMemo(
+    () =>
+      rankRecentCustomerIds([
+        ...transactions.map((t) => ({
+          customerId: t.customerId,
+          dateKey: t.dateCivil,
+        })),
+        ...orders.map((o) => ({
+          customerId: o.customerId,
+          dateKey: o.createdCivil,
+        })),
+      ]),
+    [transactions, orders]
+  );
+
+  const handleCreateCustomer = async (
+    name: string,
+    phone?: string
+  ): Promise<Customer> => {
+    const customer = new Customer({ name, phone });
+    const id = await createCustomer(customer);
+    return new Customer({ ...customer.toDTO(), id });
+  };
   const editingPaidCredit =
     isEditing && transaction!.isCredit && transaction!.paidAmountCents > 0;
   const markupApplies =
@@ -230,7 +275,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
     return map;
   }, [transaction]);
 
-  const handleTypeChange = (t: TransactionType) => {
+  const handleTypeChange = (t: RegisterType) => {
     setType(t);
     setItems([]);
     setDiscount("");
@@ -241,7 +286,10 @@ export const CreateTransactionForm: React.FC<Props> = ({
     setPaymentMethod(
       t === "credit_sale" || t === "credit_service" ? "fiado" : "pix"
     );
-    setSelectedCustomer(null);
+    // Mantém o cliente ao trocar entre tipos que registram cliente.
+    if (!["sale", "credit_sale", "service", "credit_service"].includes(t)) {
+      setSelectedCustomer(null);
+    }
     setError("");
     setPriceUpdates({});
   };
@@ -413,7 +461,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
       const tx = new Transaction({
         id: isEditing ? transaction!.id : undefined,
         userId: isEditing ? transaction!.userId : undefined,
-        type,
+        type: type as TransactionType,
         description: description || "",
         valueCents: computedBaseCents,
         baseValueCents: computedBaseCents,
@@ -422,11 +470,10 @@ export const CreateTransactionForm: React.FC<Props> = ({
         date: dateCivil,
         paymentMethod,
         serviceCostCents,
-        customerName: isCreditType ? selectedCustomer!.name : undefined,
+        customerName:
+          hasCustomer && selectedCustomer ? selectedCustomer.name : undefined,
         customerId:
-          isCreditType && selectedCustomer?.id
-            ? selectedCustomer.id
-            : undefined,
+          hasCustomer && selectedCustomer?.id ? selectedCustomer.id : undefined,
         dueDate: isCreditType ? dueDateCivil : undefined,
         // Na edição, o caso de uso preserva o status original; aqui
         // passamos o estado atual apenas como referência inicial.
@@ -472,12 +519,18 @@ export const CreateTransactionForm: React.FC<Props> = ({
           </div>
           <div>
             <div className={styles.panelTitle}>
-              {isEditing ? "Editar Transação" : "Nova Transação"}
+              {isEditing
+                ? "Editar Transação"
+                : isOrderMode
+                  ? "Novo Pedido"
+                  : "Nova Transação"}
             </div>
             <div className={styles.panelSub}>
               {isEditing
                 ? "Atualize os dados abaixo"
-                : "Preencha os dados da transação"}
+                : isOrderMode
+                  ? "Pedido da gráfica — o sinal libera a produção"
+                  : "Preencha os dados da transação"}
             </div>
           </div>
         </div>
@@ -486,11 +539,11 @@ export const CreateTransactionForm: React.FC<Props> = ({
         </button>
       </div>
 
-      <form onSubmit={handleSubmit} className={styles.form}>
+      <div className={styles.form}>
         {/* Type selector */}
         {!isEditing && (
           <div className={styles.section}>
-            <div className={styles.sectionTitle}>Tipo de transação</div>
+            <div className={styles.sectionTitle}>Tipo de registro</div>
             <div className={styles.typePills}>
               {TYPE_OPTIONS.map((opt) => (
                 <button
@@ -510,40 +563,36 @@ export const CreateTransactionForm: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Customer search (credit types) */}
-        {(type === "credit_sale" || type === "credit_service") &&
-          !showCreateCustomer && (
-            <div className={styles.section}>
-              <div className={styles.sectionTitle}>Cliente</div>
-              <div className={styles.formGroup}>
-                <label className={styles.label}>Cliente *</label>
-                <CustomerSearchInput
-                  customers={customers}
-                  selectedCustomer={selectedCustomer}
-                  onCustomerSelect={(c) => setSelectedCustomer(c)}
-                  onCreateNew={() => setShowCreateCustomer(true)}
-                  placeholder="Buscar cliente cadastrado..."
-                />
+        {isOrderMode ? (
+          <CreateOrderForm
+            embedded
+            onClose={() => setType("sale")}
+            onSaved={() => {
+              if (onClose) onClose();
+              handleActiveView("orders");
+            }}
+          />
+        ) : (
+          <form onSubmit={handleSubmit} className={styles.innerForm}>
+            {/* Customer search (venda, serviço e fiados) */}
+            {hasCustomer && (
+              <div className={styles.section}>
+                <div className={styles.sectionTitle}>Cliente</div>
+                <div className={styles.formGroup}>
+                  <label className={styles.label}>
+                    {isCreditType ? "Cliente *" : "Cliente (opcional)"}
+                  </label>
+                  <CustomerSearchInput
+                    customers={customers}
+                    selectedCustomer={selectedCustomer}
+                    onCustomerSelect={(c) => setSelectedCustomer(c)}
+                    onCreateCustomer={handleCreateCustomer}
+                    recentIds={recentCustomerIds}
+                    placeholder="Buscar por nome ou telefone..."
+                  />
+                </div>
               </div>
-            </div>
-          )}
-
-        {/* Inline create customer form */}
-        {(type === "credit_sale" || type === "credit_service") &&
-          showCreateCustomer && (
-            <div className={styles.section}>
-              <div className={styles.sectionTitle}>Novo cliente</div>
-              <CreateCustomerForm
-                onClose={() => setShowCreateCustomer(false)}
-                onCreated={(customer, id) => {
-                  setSelectedCustomer(
-                    new Customer({ ...customer.toDTO(), id })
-                  );
-                  setShowCreateCustomer(false);
-                }}
-              />
-            </div>
-          )}
+            )}
 
         {/* Value (aporte / service / payment) */}
         {needsValue && (
@@ -900,7 +949,9 @@ export const CreateTransactionForm: React.FC<Props> = ({
               : "Criar Transação"}
           </button>
         </div>
-      </form>
+          </form>
+        )}
+      </div>
     </div>
   );
 };
