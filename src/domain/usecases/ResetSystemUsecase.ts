@@ -5,6 +5,7 @@ import { CustomerRepository } from "../../infrastructure/repositories/FirebaseCu
 import { CategoryRepository } from "../../infrastructure/repositories/FirebaseCategoryRepository";
 import type { ICreditPaymentRepository } from "../interfaces/CreditPaymentRepositoryInterface";
 import type { IFiadoChargeRepository } from "../interfaces/FiadoChargeRepositoryInterface";
+import type { IOrderRepository } from "../interfaces/OrderRepositoryInterface";
 import type { ISettingsRepository } from "../interfaces/SettingsRepositoryInterface";
 
 export type ResetType =
@@ -21,7 +22,8 @@ export class ResetSystemUsecase {
     private readonly categoryRepository?: CategoryRepository,
     private readonly creditPaymentRepository?: ICreditPaymentRepository,
     private readonly fiadoChargeRepository?: IFiadoChargeRepository,
-    private readonly settingsRepository?: ISettingsRepository
+    private readonly settingsRepository?: ISettingsRepository,
+    private readonly orderRepository?: IOrderRepository
   ) {}
 
   async execute(resetType: ResetType): Promise<void> {
@@ -52,14 +54,17 @@ export class ResetSystemUsecase {
   }
 
   /**
-   * Apaga pagamentos e cobranças de fiado e depois as transações.
-   * Usa deleteForReset porque a exclusão comum bloqueia fiado com
-   * pagamento registrado (proteção do dia a dia); no reset, pagamentos
-   * e vendas saem juntos, depois de backup e senha.
+   * Apaga pagamentos e cobranças de fiado, pedidos e pagamentos de
+   * pedidos, e depois as transações. Pedidos são registros financeiros
+   * como as transações: os resets de transações os apagam junto para o
+   * caixa não ficar com recebimentos órfãos. Usa deleteForReset porque
+   * a exclusão comum bloqueia fiado com pagamento registrado (proteção
+   * do dia a dia); no reset, tudo sai junto, depois de backup e senha.
    */
   private async deleteAllTransactions(): Promise<void> {
     await this.creditPaymentRepository?.deleteAllForOwner();
     await this.fiadoChargeRepository?.deleteAllForOwner();
+    await this.orderRepository?.deleteAllForOwner();
     const transactions = await this.transactionRepository.getAll();
     for (const transaction of transactions) {
       if (transaction.id) {

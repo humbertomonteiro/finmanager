@@ -3,6 +3,8 @@ import React from "react";
 import styles from "./sidebar.module.css";
 import { IoClose } from "react-icons/io5";
 import { useTransaction } from "../../../contexts/TransactionContext";
+import { useOrders } from "../../../contexts/OrderContext";
+import { deliveryUrgency } from "../../../../domain/services/orders";
 import { useAuth } from "../../../contexts/AuthContext";
 import { FiLogOut } from "react-icons/fi";
 import { ActiveViewProps } from "../../../pages/Dashboard";
@@ -30,12 +32,17 @@ const Sidebar: React.FC<SidebarProps> = ({
   activeView,
 }) => {
   const { transactions } = useTransaction();
+  const { orders } = useOrders();
   const { user, logout } = useAuth();
   const userLabel = user?.email ?? "Conta da loja";
   const initials = (user?.email ?? "FM").slice(0, 2).toUpperCase();
   const pendingCredit = transactions.filter(
     (t) => t.type === "credit_sale" && !t.isPaid
   ).length;
+  const urgentOrders = orders.filter((order) => {
+    const urgency = deliveryUrgency(order);
+    return urgency === "overdue" || urgency === "today";
+  }).length;
 
   // Group items
   const groups = items.reduce<Record<string, SidebarItem[]>>((acc, item) => {
@@ -87,8 +94,15 @@ const Sidebar: React.FC<SidebarProps> = ({
                 // (item.id === "dashboard" && activeView === "dashboard") ||
                 (item.id === "transactions" && activeView === "transactions");
 
-              const badge =
-                item.showBadge && pendingCredit > 0 ? pendingCredit : null;
+              const badge = !item.showBadge
+                ? null
+                : item.id === "orders"
+                  ? urgentOrders > 0
+                    ? urgentOrders
+                    : null
+                  : pendingCredit > 0
+                    ? pendingCredit
+                    : null;
 
               return (
                 <button

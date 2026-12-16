@@ -2,6 +2,9 @@ import React, { useState, useMemo } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { useTransaction } from "../../../../contexts/TransactionContext";
+import { useOrders } from "../../../../contexts/OrderContext";
+import { ORDER_STATUS_LABELS } from "../../../../../domain/entities/GraphicOrder";
+import { formatCivilDate } from "../../../../../domain/civilDate";
 import { Customer } from "../../../../../domain/entities/Customer";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { CreateCustomerForm } from "../CreateCustomerForm";
@@ -11,6 +14,7 @@ import { FaUserPlus } from "react-icons/fa6";
 export const CustomersList: React.FC = () => {
   const { customers, deleteCustomer } = useCustomer();
   const { transactions } = useTransaction();
+  const { orders } = useOrders();
   const [search, setSearch] = useState("");
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -29,6 +33,15 @@ export const CustomersList: React.FC = () => {
       );
       const pending = linked.filter((t) => t.remainingCents > 0);
       const paid = linked.filter((t) => t.remainingCents === 0);
+      const customerOrders = orders
+        .filter(
+          (o) =>
+            o.customerId === c.id ||
+            (!o.customerId && o.customerName === c.name)
+        )
+        .sort((a, b) =>
+          a.deliveryDateCivil < b.deliveryDateCivil ? -1 : 1
+        );
       return {
         customer: c,
         totalPending: pending.reduce((s, t) => s + t.remainingCents, 0),
@@ -36,9 +49,14 @@ export const CustomersList: React.FC = () => {
         pendingCount: pending.length,
         paidCount: paid.length,
         transactions: linked,
+        orders: customerOrders,
+        ordersOpenCount: customerOrders.filter((o) => o.isOpen).length,
+        ordersReceivable: customerOrders
+          .filter((o) => o.isOpen)
+          .reduce((s, o) => s + o.remainingCents, 0),
       };
     });
-  }, [customers, credits]);
+  }, [customers, credits, orders]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -146,7 +164,7 @@ export const CustomersList: React.FC = () => {
         </div>
       ) : (
         <div className={styles.list}>
-          {filtered.map(({ customer, totalPending, totalPaid, pendingCount, paidCount, transactions: txs }) => {
+          {filtered.map(({ customer, totalPending, totalPaid, pendingCount, paidCount, transactions: txs, orders: customerOrders, ordersOpenCount, ordersReceivable }) => {
             const isExpanded = expandedId === customer.id;
             return (
               <div key={customer.id} className={`${styles.card} ${pendingCount > 0 ? styles.cardDebt : ""}`}>
@@ -197,6 +215,13 @@ export const CustomersList: React.FC = () => {
                         <span className={styles.statLabel}>Total fiados</span>
                         <span className={styles.statValue}>{pendingCount + paidCount}</span>
                       </div>
+                      <div className={styles.stat}>
+                        <span className={styles.statLabel}>Pedidos em aberto</span>
+                        <span className={`${styles.statValue} ${ordersReceivable > 0 ? styles.statPending : ""}`}>
+                          {ordersOpenCount}
+                          {ordersReceivable > 0 ? ` · ${formatCurrency(ordersReceivable)}` : ""}
+                        </span>
+                      </div>
                     </div>
 
                     {/* Transactions */}
@@ -230,6 +255,44 @@ export const CustomersList: React.FC = () => {
                       </div>
                     ) : (
                       <div className={styles.noTx}>Nenhuma transação registrada</div>
+                    )}
+
+                    {/* Pedidos da gráfica */}
+                    {customerOrders.length > 0 && (
+                      <div className={styles.txList}>
+                        <div className={styles.statLabel}>Pedidos da gráfica</div>
+                        {customerOrders.map((order) => (
+                          <div
+                            key={order.id}
+                            className={`${styles.txItem} ${order.isOpen ? styles.txPending : styles.txPaid}`}
+                          >
+                            <div className={styles.txLeft}>
+                              <span
+                                className={`${styles.txStatus} ${order.isOpen ? styles.txStatusPending : styles.txStatusPaid}`}
+                              >
+                                {order.status === "entregue" ? "✓" : order.status === "cancelado" ? "✕" : "⏳"}
+                              </span>
+                              <div>
+                                <div className={styles.txDesc}>{order.title}</div>
+                                <div className={styles.txDate}>
+                                  {ORDER_STATUS_LABELS[order.status]} · entrega{" "}
+                                  {formatCivilDate(order.deliveryDateCivil)}
+                                </div>
+                              </div>
+                            </div>
+                            <div
+                              className={`${styles.txAmount} ${order.isOpen && order.remainingCents > 0 ? styles.txAmountPending : styles.txAmountPaid}`}
+                            >
+                              {order.isOpen && order.remainingCents > 0
+                                ? formatCurrency(order.remainingCents)
+                                : formatCurrency(order.totalCents)}
+                              {order.paidAmountCents > 0 && order.remainingCents > 0 && (
+                                <span> restante de {formatCurrency(order.totalCents)}</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     )}
 
                     {/* Notes */}

@@ -38,6 +38,12 @@ service cloud.firestore {
       return value is string || value is timestamp;
     }
 
+    function civilDate(value) {
+      // Data civil no formato AAAA-MM-DD (entrega e pagamento de pedido).
+      return value is string
+        && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
     function optCents(data, field) {
       return !(field in data) || data[field] == null
         || (data[field] is int && data[field] >= 0 && data[field] < 10000000000);
@@ -124,7 +130,7 @@ service cloud.firestore {
         && data.amountCents > 0
         && data.amountCents < 10000000000
         && optCents(data, 'remainingAfterCents')
-        && dateLike(data.date)
+        && civilDate(data.date)
         && data.paymentMethod in ['pix', 'dinheiro', 'cartao', 'outro']
         && data.allocations is list
         && data.allocations.size() >= 1
@@ -162,7 +168,71 @@ service cloud.firestore {
         && data.gentleTemplate.size() >= 1
         && shortString(data.overdueTemplate, 2000)
         && data.overdueTemplate.size() >= 1
+        && (!('orderReadyTemplate' in data) || data.orderReadyTemplate == null
+            || (shortString(data.orderReadyTemplate, 2000)
+                && data.orderReadyTemplate.size() >= 1))
         && (!('updatedAt' in data) || dateLike(data.updatedAt));
+    }
+
+    function validOrder(data) {
+      // Pedido da gráfica: total e recebido em centavos, recebido nunca
+      // acima do total, status conhecido e datas civis válidas.
+      return shortString(data.customerName, 200)
+        && data.customerName.size() >= 1
+        && shortString(data.title, 200)
+        && data.title.size() >= 1
+        && data.totalCents is int
+        && data.totalCents > 0
+        && data.totalCents < 10000000000
+        && optCents(data, 'costCents')
+        && data.paidAmountCents is int
+        && data.paidAmountCents >= 0
+        && data.paidAmountCents <= data.totalCents
+        && data.status in [
+          'novo', 'aguardando_sinal', 'em_producao',
+          'pronto', 'entregue', 'cancelado'
+        ]
+        && civilDate(data.deliveryDate)
+        && (!('items' in data) || data.items == null
+            || (data.items is list && data.items.size() <= 100))
+        && (!('paymentIds' in data) || data.paymentIds == null
+            || (data.paymentIds is list && data.paymentIds.size() <= 500))
+        && optShortString(data, 'customerId', 200)
+        && optShortString(data, 'notes', 1000)
+        && (!('lastPaymentAt' in data) || data.lastPaymentAt == null
+            || dateLike(data.lastPaymentAt))
+        && (!('deliveredAt' in data) || data.deliveredAt == null
+            || dateLike(data.deliveredAt))
+        && (!('cancelledAt' in data) || data.cancelledAt == null
+            || dateLike(data.cancelledAt))
+        && (!('lastReadyNoticeAt' in data) || data.lastReadyNoticeAt == null
+            || dateLike(data.lastReadyNoticeAt))
+        && (!('createdAt' in data) || dateLike(data.createdAt))
+        && (!('updatedAt' in data) || dateLike(data.updatedAt));
+    }
+
+    function validOrderPayment(data) {
+      // Pagamento de pedido (sinal ou saldo): valor positivo em
+      // centavos, forma de recebimento válida e status ativo/desfeito.
+      return shortString(data.orderId, 200)
+        && data.orderId.size() >= 1
+        && shortString(data.customerName, 200)
+        && data.customerName.size() >= 1
+        && shortString(data.orderTitle, 200)
+        && data.orderTitle.size() >= 1
+        && data.amountCents is int
+        && data.amountCents > 0
+        && data.amountCents < 10000000000
+        && optCents(data, 'remainingAfterCents')
+        && civilDate(data.date)
+        && data.paymentMethod in ['pix', 'dinheiro', 'cartao', 'outro']
+        && data.status in ['active', 'reversed']
+        && (!('isDeposit' in data) || data.isDeposit is bool)
+        && optShortString(data, 'customerId', 200)
+        && (!('createdAt' in data) || dateLike(data.createdAt))
+        && (!('updatedAt' in data) || dateLike(data.updatedAt))
+        && (!('reversedAt' in data) || data.reversedAt == null
+            || dateLike(data.reversedAt));
     }
 
     match /products/{docId} {
@@ -204,6 +274,20 @@ service cloud.firestore {
       allow get, list: if isOwnerData(resource.data);
       allow create: if validNewOwner() && validFiadoCharge(request.resource.data);
       allow update: if ownerUpdate() && validFiadoCharge(request.resource.data);
+      allow delete: if isOwnerData(resource.data);
+    }
+
+    match /orders/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validOrder(request.resource.data);
+      allow update: if ownerUpdate() && validOrder(request.resource.data);
+      allow delete: if isOwnerData(resource.data);
+    }
+
+    match /orderPayments/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validOrderPayment(request.resource.data);
+      allow update: if ownerUpdate() && validOrderPayment(request.resource.data);
       allow delete: if isOwnerData(resource.data);
     }
 

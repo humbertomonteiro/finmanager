@@ -8,6 +8,8 @@ export interface ShopSettings {
   creditMarkupPercentage: number;
   gentleTemplate: string;
   overdueTemplate: string;
+  /** Mensagem "pedido pronto" da gráfica ({nome} {pedido} {saldo} {pix}). */
+  orderReadyTemplate: string;
   updatedAt?: Date;
 }
 
@@ -17,12 +19,16 @@ export const DEFAULT_GENTLE_TEMPLATE =
 export const DEFAULT_OVERDUE_TEMPLATE =
   "Olá, {nome}! Seu fiado aqui na loja venceu em {vencimento} e continua em aberto:\n{itens}\nTotal: {total}\n{pix}\nConsegue acertar hoje? Se já pagou, me avisa por aqui. Obrigado!";
 
+export const DEFAULT_ORDER_READY_TEMPLATE =
+  "Olá, {nome}! Seu pedido ({pedido}) ficou pronto para retirada aqui na loja.\n{saldo}\n{pix}\nQualquer dúvida, me chama por aqui. Obrigado!";
+
 export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
   shopName: "",
   pixKey: "",
   creditMarkupPercentage: CREDIT_MARKUP_PERCENTAGE,
   gentleTemplate: DEFAULT_GENTLE_TEMPLATE,
   overdueTemplate: DEFAULT_OVERDUE_TEMPLATE,
+  orderReadyTemplate: DEFAULT_ORDER_READY_TEMPLATE,
 };
 
 export function normalizeShopSettings(
@@ -47,6 +53,11 @@ export function normalizeShopSettings(
       typeof input?.overdueTemplate === "string" && input.overdueTemplate.trim()
         ? input.overdueTemplate
         : DEFAULT_OVERDUE_TEMPLATE,
+    orderReadyTemplate:
+      typeof input?.orderReadyTemplate === "string" &&
+      input.orderReadyTemplate.trim()
+        ? input.orderReadyTemplate
+        : DEFAULT_ORDER_READY_TEMPLATE,
     updatedAt: input?.updatedAt,
   };
 }
@@ -70,5 +81,8 @@ export function validateShopSettings(settings: ShopSettings): void {
   }
   if (!settings.overdueTemplate.trim() || settings.overdueTemplate.length > 2000) {
     throw new Error("O modelo de cobrança de atrasado precisa ter texto (até 2000 caracteres).");
+  }
+  if (!settings.orderReadyTemplate.trim() || settings.orderReadyTemplate.length > 2000) {
+    throw new Error("O modelo de pedido pronto precisa ter texto (até 2000 caracteres).");
   }
 }
