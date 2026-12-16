@@ -196,10 +196,18 @@
   flex-shrink: 0;
 }
 
+.userInfo {
+  min-width: 0;
+  flex: 1;
+}
+
 .userName {
   font-size: 13px;
   font-weight: 500;
   color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .userRole {
@@ -231,6 +239,10 @@
   margin-left: auto;
   min-width: 44px;
   min-height: 44px;
+  padding: 0 12px;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
