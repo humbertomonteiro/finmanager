@@ -189,6 +189,156 @@ describe("delta de estoque na edição", () => {
   });
 });
 
+describe("serviço fiado e pagamentos parciais", () => {
+  it("serviço fiado novo recebe o acréscimo de 10%", () => {
+    const tx = new Transaction({
+      type: "credit_service",
+      valueCents: 5000,
+      serviceCostCents: 2000,
+      customerName: "Maria",
+      description: "Canecas personalizadas",
+      date: "2026-12-10",
+      applyCreditMarkup: true,
+    });
+    expect(tx.baseValueCents).toBe(5000);
+    expect(tx.markupCents).toBe(500);
+    expect(tx.valueCents).toBe(5500);
+    expect(tx.markupApplied).toBe(true);
+    expect(tx.markupPercentage).toBe(10);
+    expect(tx.dueDateCivil).toBe("2026-12-31");
+  });
+
+  it("serviço fiado legado mantém o valor como final (sem acréscimo retroativo)", () => {
+    const legacy = new Transaction({
+      type: "credit_service",
+      value: 50,
+      customerName: "Maria",
+      description: "Canecas personalizadas",
+      date: "2026-11-10",
+    });
+    expect(legacy.valueCents).toBe(5000);
+    expect(legacy.markupCents).toBe(0);
+    expect(legacy.markupApplied).toBe(false);
+    expect(legacy.dueDateCivil).toBe("2026-11-30");
+  });
+
+  it("percentual configurado vale para lançamentos novos", () => {
+    const tx = new Transaction({
+      type: "credit_sale",
+      valueCents: 10000,
+      customerName: "Maria",
+      date: "2026-12-10",
+      markupPercentage: 5,
+    });
+    expect(tx.markupCents).toBe(500);
+    expect(tx.valueCents).toBe(10500);
+    expect(tx.markupPercentage).toBe(5);
+  });
+
+  it("pagamento parcial: isPaid deriva do recebido e o saldo resta", () => {
+    const tx = new Transaction({
+      type: "credit_sale",
+      valueCents: 10000,
+      customerName: "Maria",
+      date: "2026-12-10",
+      paidAmountCents: 4000,
+      lastPaymentAt: "2026-12-12",
+      creditPaymentIds: ["pay1"],
+    });
+    expect(tx.valueCents).toBe(11000);
+    expect(tx.paidAmountCents).toBe(4000);
+    expect(tx.remainingCents).toBe(7000);
+    expect(tx.isPaid).toBe(false);
+    expect(tx.lastPaymentAtCivil).toBe("2026-12-12");
+    expect(tx.creditPaymentIds).toEqual(["pay1"]);
+  });
+
+  it("fiado legado pago conta o total como recebido", () => {
+    const legacy = new Transaction({
+      type: "credit_sale",
+      value: 100,
+      customerName: "Maria",
+      date: "2026-11-10",
+      isPaid: true,
+      paidAt: "2026-11-20",
+    });
+    expect(legacy.paidAmountCents).toBe(legacy.valueCents);
+    expect(legacy.remainingCents).toBe(0);
+    expect(legacy.isPaid).toBe(true);
+  });
+
+  it("edição preserva o recebido e o percentual original", () => {
+    const original = new Transaction({
+      id: "t1",
+      type: "credit_sale",
+      valueCents: 10000,
+      customerName: "Maria",
+      date: "2026-12-10",
+      markupPercentage: 10,
+      paidAmountCents: 4000,
+      lastPaymentAt: "2026-12-12",
+      creditPaymentIds: ["pay1"],
+    });
+    const edited = new Transaction({
+      type: "credit_sale",
+      valueCents: 12000,
+      customerName: "Maria",
+      date: "2026-12-10",
+      dueDate: "2027-01-10",
+    });
+    const merged = mergeTransactionEdit(original, edited);
+    expect(merged.valueCents).toBe(13200);
+    expect(merged.paidAmountCents).toBe(4000);
+    expect(merged.remainingCents).toBe(9200);
+    expect(merged.creditPaymentIds).toEqual(["pay1"]);
+    expect(merged.dueDateCivil).toBe("2027-01-10");
+  });
+
+  it("edição abaixo do já recebido é recusada quando há pagamentos", () => {
+    const original = new Transaction({
+      id: "t1",
+      type: "credit_sale",
+      valueCents: 10000,
+      customerName: "Maria",
+      date: "2026-12-10",
+      paidAmountCents: 4000,
+      lastPaymentAt: "2026-12-12",
+      creditPaymentIds: ["pay1"],
+    });
+    const edited = new Transaction({
+      type: "credit_sale",
+      valueCents: 3000, // vira 3300 com acréscimo < 4000 recebidos
+      customerName: "Maria",
+      date: "2026-12-10",
+    });
+    expect(() => mergeTransactionEdit(original, edited)).toThrow(
+      /desfaça o pagamento/i
+    );
+  });
+
+  it("legado pago sem registro de pagamento ajusta o recebido ao novo valor", () => {
+    const original = new Transaction({
+      id: "t1",
+      type: "credit_sale",
+      valueCents: 10000,
+      customerName: "Maria",
+      date: "2026-11-10",
+      isPaid: true,
+      paidAt: "2026-11-20",
+    });
+    const edited = new Transaction({
+      type: "credit_sale",
+      valueCents: 8000,
+      customerName: "Maria",
+      date: "2026-11-10",
+    });
+    const merged = mergeTransactionEdit(original, edited);
+    expect(merged.valueCents).toBe(8800);
+    expect(merged.paidAmountCents).toBe(8800);
+    expect(merged.isPaid).toBe(true);
+  });
+});
+
 describe("dual-read de valores legados", () => {
   it("venda legada em reais vira centavos com itens convertidos", () => {
     const tx = new Transaction({

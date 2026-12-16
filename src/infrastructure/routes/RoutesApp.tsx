@@ -5,6 +5,7 @@ import { useAuth } from "../../presenters/contexts/AuthContext";
 import { ProductProvider } from "../../presenters/contexts/ProductContext";
 import { TransactionProvider } from "../../presenters/contexts/TransactionContext";
 import { CustomerProvider } from "../../presenters/contexts/CustomerContext";
+import { SettingsProvider } from "../../presenters/contexts/SettingsContext";
 
 const Splash = () => (
   <main
@@ -34,6 +35,7 @@ export default function RoutesApp() {
   if (!user) return <AuthPage />;
 
   return (
+    <SettingsProvider key={`st-${user.uid}`}>
     <TransactionProvider key={`tx-${user.uid}`}>
       <ProductProvider key={`pr-${user.uid}`}>
         <CustomerProvider key={`cu-${user.uid}`}>
@@ -44,5 +46,6 @@ export default function RoutesApp() {
         </CustomerProvider>
       </ProductProvider>
     </TransactionProvider>
+    </SettingsProvider>
   );
 }

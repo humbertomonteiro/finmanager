@@ -1,6 +1,7 @@
 import {
   assertCivilDate,
   civilDateToDate,
+  endOfMonthCivil,
   toCivilDate,
   todayCivilDate,
 } from "../civilDate";
@@ -106,8 +107,16 @@ export interface TransactionProps {
   customerName?: string;
   customerId?: string;
   isPaid?: boolean;
-  /** Dia civil do recebimento (AAAA-MM-DD). */
+  /** Dia civil do recebimento total (AAAA-MM-DD). */
   paidAt?: string;
+  /** Dia civil do vencimento do fiado (AAAA-MM-DD). */
+  dueDate?: string;
+  /** Quanto já foi recebido deste fiado, em centavos (pagamentos parciais). */
+  paidAmountCents: number;
+  /** Dia civil do recebimento mais recente (parcial ou total). */
+  lastPaymentAt?: string;
+  /** IDs dos pagamentos de fiado que tocaram esta venda. */
+  creditPaymentIds: string[];
   markupApplied?: boolean;
   markupCents?: number;
   markupPercentage?: number;
@@ -134,9 +143,19 @@ export interface TransactionInput {
   customerId?: string;
   isPaid?: boolean;
   paidAt?: Date | string;
+  dueDate?: Date | string;
+  paidAmountCents?: number;
+  lastPaymentAt?: Date | string;
+  creditPaymentIds?: string[];
   markupApplied?: boolean;
   markupCents?: number;
   markupPercentage?: number;
+  /**
+   * Serviço fiado novo: aplica o acréscimo sobre a base. Registros legados
+   * de serviço fiado (sem percentual gravado) mantêm o valor como final,
+   * sem acréscimo retroativo.
+   */
+  applyCreditMarkup?: boolean;
 }
 
 export const CREDIT_MARKUP_PERCENTAGE = 10;
@@ -181,7 +200,17 @@ export class Transaction {
           : 0;
 
     const isCreditSale = input.type === "credit_sale";
+    const isCreditService = input.type === "credit_service";
     const subtotalCents = itemsSubtotalCents(items);
+    const markupPercentage = input.markupPercentage ?? CREDIT_MARKUP_PERCENTAGE;
+    // Serviço fiado novo também recebe o acréscimo (decisão da usuária:
+    // vale para lojinha e gráfica). Serviço fiado legado, sem percentual
+    // gravado, mantém o valor como final — nada de acréscimo retroativo.
+    const serviceMarkupApplies =
+      isCreditService &&
+      (input.applyCreditMarkup === true ||
+        input.markupApplied === true ||
+        typeof input.markupPercentage === "number");
 
     let baseValueCents: number;
     let markupCents = input.markupCents ?? 0;
@@ -193,8 +222,7 @@ export class Transaction {
       // Isso corrige registros legados em que o valor gravado não incluía
       // o acréscimo exibido (ou incluía com a flag desligada).
       baseValueCents = subtotalCents - discountCents;
-      const percentage = input.markupPercentage ?? CREDIT_MARKUP_PERCENTAGE;
-      markupCents = calculateMarkupCents(Math.max(baseValueCents, 0), percentage);
+      markupCents = calculateMarkupCents(Math.max(baseValueCents, 0), markupPercentage);
       valueCents = baseValueCents + markupCents;
       markupApplied = true;
     } else {
@@ -209,8 +237,8 @@ export class Transaction {
           typeof input.markupCents === "number"
             ? input.markupCents
             : calculateMarkupCents(
-                Math.round(rawValue / (1 + CREDIT_MARKUP_PERCENTAGE / 100)),
-                CREDIT_MARKUP_PERCENTAGE
+                Math.round(rawValue / (1 + markupPercentage / 100)),
+                markupPercentage
               );
         baseValueCents =
           typeof input.baseValueCents === "number"
@@ -222,7 +250,13 @@ export class Transaction {
         // acréscimo entra aqui — fiado nunca salva sem o acréscimo.
         baseValueCents =
           typeof input.baseValueCents === "number" ? input.baseValueCents : rawValue;
-        markupCents = calculateMarkupCents(Math.max(baseValueCents, 0));
+        markupCents = calculateMarkupCents(Math.max(baseValueCents, 0), markupPercentage);
+        valueCents = baseValueCents + markupCents;
+        markupApplied = true;
+      } else if (serviceMarkupApplies) {
+        baseValueCents =
+          typeof input.baseValueCents === "number" ? input.baseValueCents : rawValue;
+        markupCents = calculateMarkupCents(Math.max(baseValueCents, 0), markupPercentage);
         valueCents = baseValueCents + markupCents;
         markupApplied = true;
       } else {
@@ -236,8 +270,42 @@ export class Transaction {
 
     const dateCivil = toCivilDate(input.date) ?? todayCivilDate();
     const paidCivil = input.paidAt ? toCivilDate(input.paidAt) ?? undefined : undefined;
+    const lastPaymentCivil = input.lastPaymentAt
+      ? toCivilDate(input.lastPaymentAt) ?? undefined
+      : undefined;
     const isCredit = input.type === "credit_sale" || input.type === "credit_service";
-    const isPaid = isCredit ? input.isPaid ?? false : true;
+
+    // Recebido do fiado: campo novo manda; legado pago conta o total.
+    const paidAmountCents = isCredit
+      ? typeof input.paidAmountCents === "number"
+        ? input.paidAmountCents
+        : input.isPaid
+          ? valueCents
+          : 0
+      : valueCents;
+    const isPaid = isCredit ? paidAmountCents >= valueCents && valueCents > 0 : true;
+    const lastPaymentAt = isCredit
+      ? paidAmountCents > 0
+        ? lastPaymentCivil ?? paidCivil
+        : undefined
+      : undefined;
+    const dueDate = isCredit
+      ? input.dueDate
+        ? toCivilDate(input.dueDate) ?? endOfMonthCivil(dateCivil)
+        : endOfMonthCivil(dateCivil)
+      : undefined;
+    const creditPaymentIds = Array.isArray(input.creditPaymentIds)
+      ? [...new Set(input.creditPaymentIds.filter((id) => typeof id === "string" && id))]
+      : [];
+
+    const normalizedMethod = normalizePaymentMethod(input.paymentMethod, input.type);
+    const paymentMethod: PaymentMethod = isCredit
+      ? paidAmountCents === 0
+        ? "fiado"
+        : normalizedMethod === "fiado"
+          ? "nao_informado"
+          : normalizedMethod
+      : normalizedMethod;
 
     this.props = {
       id: input.id,
@@ -255,7 +323,7 @@ export class Transaction {
           : input.updatedAt
             ? new Date(input.updatedAt)
             : new Date(),
-      paymentMethod: normalizePaymentMethod(input.paymentMethod, input.type),
+      paymentMethod,
       serviceCostCents:
         typeof input.serviceCostCents === "number"
           ? input.serviceCostCents
@@ -265,12 +333,15 @@ export class Transaction {
       customerName: input.customerName,
       customerId: input.customerId,
       isPaid,
-      paidAt: isPaid && isCredit ? paidCivil : paidCivil,
-      markupApplied: isCreditSale ? markupApplied : false,
-      markupCents: isCreditSale ? markupCents : 0,
-      markupPercentage: isCreditSale
-        ? input.markupPercentage ?? CREDIT_MARKUP_PERCENTAGE
-        : undefined,
+      paidAt: isCredit ? (isPaid ? paidCivil ?? lastPaymentAt : undefined) : paidCivil,
+      dueDate,
+      paidAmountCents,
+      lastPaymentAt,
+      creditPaymentIds,
+      markupApplied: isCredit ? markupApplied : false,
+      markupCents: isCredit ? markupCents : 0,
+      markupPercentage:
+        isCredit && markupApplied ? markupPercentage : undefined,
     };
     this.validate();
   }
@@ -357,7 +428,7 @@ export class Transaction {
       }
     }
 
-    if (this.props.type === "credit_sale") {
+    if (this.props.type === "credit_sale" || this.props.type === "credit_service") {
       const expectedMarkup = calculateMarkupCents(
         this.props.baseValueCents,
         this.props.markupPercentage ?? CREDIT_MARKUP_PERCENTAGE
@@ -367,10 +438,34 @@ export class Transaction {
           throw new Error("O acréscimo do fiado não confere com o valor base.");
         }
         if (this.props.valueCents !== this.props.baseValueCents + expectedMarkup) {
-          throw new Error("O total do fiado precisa incluir o acréscimo de 10%.");
+          throw new Error("O total do fiado precisa incluir o acréscimo.");
         }
       } else if (this.props.valueCents !== this.props.baseValueCents) {
         throw new Error("O valor do fiado ainda não inclui o acréscimo.");
+      }
+
+      if (!Number.isSafeInteger(this.props.paidAmountCents) || this.props.paidAmountCents < 0) {
+        throw new Error("O valor já recebido do fiado é inválido.");
+      }
+      if (this.props.paidAmountCents > this.props.valueCents) {
+        throw new Error(
+          "O valor do fiado ficou menor que o já recebido. Desfaça o pagamento antes de reduzir o valor."
+        );
+      }
+      if (this.props.dueDate) {
+        assertCivilDate(this.props.dueDate, "data de vencimento");
+        if (this.props.dueDate < this.props.date) {
+          throw new Error("O vencimento não pode ser anterior à data da venda.");
+        }
+      }
+      if (this.props.lastPaymentAt) {
+        assertCivilDate(this.props.lastPaymentAt, "data de recebimento");
+        if (this.props.lastPaymentAt < this.props.date) {
+          throw new Error("A data de recebimento não pode ser anterior à venda.");
+        }
+        if (this.props.lastPaymentAt > todayCivilDate()) {
+          throw new Error("A data de recebimento não pode estar no futuro.");
+        }
       }
     }
 
@@ -379,6 +474,9 @@ export class Transaction {
     }
     if (this.props.paidAt && this.props.paidAt < this.props.date) {
       throw new Error("A data de recebimento não pode ser anterior à venda.");
+    }
+    if (this.props.paidAt && this.props.paidAt > todayCivilDate()) {
+      throw new Error("A data de recebimento não pode estar no futuro.");
     }
   }
 
@@ -438,6 +536,24 @@ export class Transaction {
   get paidAt() {
     return this.props.paidAt ? civilDateToDate(this.props.paidAt) : undefined;
   }
+  /** Vencimento do fiado; legado sem campo vence no fim do mês da venda. */
+  get dueDateCivil(): string | undefined {
+    if (!this.isCredit) return undefined;
+    return this.props.dueDate ?? endOfMonthCivil(this.props.date);
+  }
+  get paidAmountCents() {
+    return this.props.paidAmountCents;
+  }
+  /** Saldo ainda aberto do fiado, em centavos. */
+  get remainingCents() {
+    return this.isCredit ? Math.max(this.props.valueCents - this.props.paidAmountCents, 0) : 0;
+  }
+  get lastPaymentAtCivil() {
+    return this.props.lastPaymentAt;
+  }
+  get creditPaymentIds(): string[] {
+    return [...this.props.creditPaymentIds];
+  }
   get markupApplied() {
     return this.props.markupApplied ?? false;
   }
@@ -460,7 +576,9 @@ export class Transaction {
   /** Dia civil em que o dinheiro entra/sai (caixa). */
   get cashDateCivil(): string | null {
     if (this.isCredit) {
-      return this.props.isPaid ? this.props.paidAt ?? this.props.date : null;
+      return this.props.paidAmountCents > 0
+        ? this.props.lastPaymentAt ?? this.props.paidAt ?? this.props.date
+        : null;
     }
     return this.props.date;
   }
@@ -477,14 +595,16 @@ export class Transaction {
       throw new Error("A data de recebimento não pode ser anterior à venda.");
     }
     this.props.isPaid = true;
+    this.props.paidAmountCents = this.props.valueCents;
     this.props.paidAt = paidCivil;
+    this.props.lastPaymentAt = paidCivil;
     this.props.paymentMethod = paymentMethod;
     this.props.updatedAt = new Date();
   }
 
-  public applyCreditMarkup(percentage = CREDIT_MARKUP_PERCENTAGE) {
-    if (this.props.type !== "credit_sale") {
-      throw new Error("Acréscimo de fiado só se aplica a venda fiado.");
+  public applyCreditMarkup(percentage = this.props.markupPercentage ?? CREDIT_MARKUP_PERCENTAGE) {
+    if (!this.isCredit) {
+      throw new Error("Acréscimo de fiado só se aplica a venda ou serviço fiado.");
     }
     if (this.props.markupApplied) {
       return; // já aplicado: nunca duplica
@@ -501,6 +621,7 @@ export class Transaction {
     return {
       ...this.props,
       items: (this.props.items ?? []).map((item) => ({ ...item })),
+      creditPaymentIds: [...this.props.creditPaymentIds],
     };
   }
 }
@@ -515,8 +636,27 @@ export function mergeTransactionEdit(
   edited: Transaction
 ): Transaction {
   const editedDto = edited.toDTO();
+  const hasPaymentRecords = original.creditPaymentIds.length > 0;
+  // Valor final após a edição (base + acréscimo quando ele se aplica,
+  // com o percentual do registro original).
+  const editedValueCents = original.isCredit && original.markupApplied
+    ? edited.baseValueCents + calculateMarkupCents(edited.baseValueCents, original.markupPercentage)
+    : edited.valueCents;
+  // Legado pago sem registros de pagamento: "pago" era só um status, sem
+  // valor parcial real — o recebido acompanha o novo valor e continua
+  // quitado (comportamento da 1B). Com registros, o recebido é intocável
+  // — reduzir abaixo dele é recusado na validação, pedindo para desfazer
+  // o pagamento antes.
+  const paidAmountCents = original.isCredit
+    ? hasPaymentRecords
+      ? original.paidAmountCents
+      : original.isPaid
+        ? editedValueCents
+        : Math.min(original.paidAmountCents, editedValueCents)
+    : edited.paidAmountCents;
+  const stillFullyPaid = original.isCredit && paidAmountCents >= editedValueCents && editedValueCents > 0;
   const paymentMethod =
-    original.isCredit && original.isPaid
+    original.isCredit && paidAmountCents > 0
       ? edited.paymentMethod === "fiado" || edited.paymentMethod === "nao_informado"
         ? original.paymentMethod
         : edited.paymentMethod
@@ -530,12 +670,24 @@ export function mergeTransactionEdit(
     userId: original.userId,
     type: original.type,
     date: edited.dateCivil,
+    dueDate: edited.dueDateCivil,
     paymentMethod,
-    isPaid: original.isPaid,
-    paidAt: original.paidAtCivil,
-    // O acréscimo é recalculado sobre a nova base pelo caso de uso.
+    isPaid: stillFullyPaid,
+    paidAt: stillFullyPaid ? original.paidAtCivil ?? original.lastPaymentAtCivil : undefined,
+    paidAmountCents,
+    lastPaymentAt: paidAmountCents > 0 ? original.lastPaymentAtCivil ?? original.paidAtCivil : undefined,
+    creditPaymentIds: original.creditPaymentIds,
+    // O acréscimo é recalculado sobre a nova base pelo construtor,
+    // preservando o percentual e a regra do registro original
+    // (serviço fiado legado sem acréscimo continua sem).
+    applyCreditMarkup: original.isCredit ? original.markupApplied : undefined,
     markupApplied: false,
     markupCents: 0,
+    markupPercentage: original.isCredit && original.markupApplied
+      ? original.markupPercentage
+      : edited.markupApplied
+        ? edited.markupPercentage
+        : undefined,
     valueCents: edited.baseValueCents,
     baseValueCents: edited.baseValueCents,
   });

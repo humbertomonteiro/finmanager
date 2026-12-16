@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Transaction } from "../../../../../domain/entities/Transaction";
 import type { CivilPeriod } from "../../../../../domain/civilDate";
 import { summarizeTransactions } from "../../../../../domain/services/FinancialSummary";
+import { useTransaction } from "../../../../contexts/TransactionContext";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import styles from "./metrics.module.css";
 
@@ -19,11 +20,12 @@ export default function Metrics({
   period,
   onCreditClick,
 }: MetricsProps) {
+  const { creditPayments } = useTransaction();
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const summary = useMemo(
-    () => summarizeTransactions(transactions, period),
-    [transactions, period]
+    () => summarizeTransactions(transactions, period, creditPayments),
+    [transactions, period, creditPayments]
   );
 
   const cards = [

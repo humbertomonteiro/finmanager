@@ -10,7 +10,7 @@ import {
   PAYMENT_METHOD_LABELS,
   type PaymentMethod,
 } from "../../../../../domain/entities/Transaction";
-import { todayCivilDate } from "../../../../../domain/civilDate";
+import { endOfMonthCivil, todayCivilDate } from "../../../../../domain/civilDate";
 import {
   calculateMarkupCents,
   moneyCentsToInput,
@@ -28,6 +28,7 @@ import styles from "./createTransactionForm.module.css";
 import { CustomerSearchInput } from "../../customer/CustomerSearchInput";
 import { CreateCustomerForm } from "../../customer/CreateCustomerForm";
 import { useCustomer } from "../../../../contexts/CustomerContext";
+import { useSettings } from "../../../../contexts/SettingsContext";
 import { Customer } from "../../../../../domain/entities/Customer";
 import { GrTransaction } from "react-icons/gr";
 import { IoClose } from "react-icons/io5";
@@ -106,6 +107,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
   const { createTransaction, updateTransaction } = useTransaction();
   const { products, fetchProducts } = useProduct();
   const { customers } = useCustomer();
+  const { settings } = useSettings();
 
   const [type, setType] = useState<TransactionType>("sale");
   const [description, setDescription] = useState("");
@@ -113,6 +115,8 @@ export const CreateTransactionForm: React.FC<Props> = ({
   const [discount, setDiscount] = useState("");
   const [serviceCost, setServiceCost] = useState("");
   const [dateCivil, setDateCivil] = useState(todayCivilDate());
+  const [dueDateCivil, setDueDateCivil] = useState(endOfMonthCivil(todayCivilDate()));
+  const [dueTouched, setDueTouched] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("pix");
   const [items, setItems] = useState<TransactionItem[]>([]);
   const [quantity, setQuantity] = useState(1);
@@ -138,13 +142,24 @@ export const CreateTransactionForm: React.FC<Props> = ({
   const isSaleType = type === "sale" || type === "credit_sale";
   const isCreditType = type === "credit_sale" || type === "credit_service";
   const isServiceType = type === "service" || type === "credit_service";
-  const editingPaidCredit = isEditing && transaction!.isCredit && !!transaction!.isPaid;
+  const editingPaidCredit =
+    isEditing && transaction!.isCredit && transaction!.paidAmountCents > 0;
+  const markupApplies =
+    isCreditType &&
+    (!isEditing || transaction!.markupApplied || type === "credit_sale");
+  const markupPercent =
+    isEditing && transaction!.markupApplied
+      ? transaction!.markupPercentage
+      : settings.creditMarkupPercentage;
+  const markupPercentLabel = String(markupPercent).replace(".", ",");
 
   useEffect(() => {
     if (transaction) {
       setType(transaction.type);
       setDescription(transaction.description || "");
       setDateCivil(transaction.dateCivil);
+      setDueDateCivil(transaction.dueDateCivil ?? endOfMonthCivil(transaction.dateCivil));
+      setDueTouched(true);
       setPaymentMethod(transaction.paymentMethod);
       setValue(
         transaction.type === "credit_service" || transaction.type === "service"
@@ -199,8 +214,8 @@ export const CreateTransactionForm: React.FC<Props> = ({
     : subtotalCents - parsedDiscountCents;
 
   const creditMarkupCents =
-    type === "credit_sale" && baseValueCents > 0
-      ? calculateMarkupCents(baseValueCents, 10)
+    markupApplies && baseValueCents > 0
+      ? calculateMarkupCents(baseValueCents, markupPercent)
       : 0;
 
   const totalValueCents = baseValueCents + creditMarkupCents;
@@ -221,6 +236,8 @@ export const CreateTransactionForm: React.FC<Props> = ({
     setDiscount("");
     setValue("");
     setServiceCost("");
+    setDueDateCivil(endOfMonthCivil(dateCivil));
+    setDueTouched(false);
     setPaymentMethod(
       t === "credit_sale" || t === "credit_service" ? "fiado" : "pix"
     );
@@ -410,10 +427,16 @@ export const CreateTransactionForm: React.FC<Props> = ({
           isCreditType && selectedCustomer?.id
             ? selectedCustomer.id
             : undefined,
+        dueDate: isCreditType ? dueDateCivil : undefined,
         // Na edição, o caso de uso preserva o status original; aqui
         // passamos o estado atual apenas como referência inicial.
         isPaid: isEditing ? transaction!.isPaid : isCreditType ? false : true,
         paidAt: isEditing ? transaction!.paidAtCivil : undefined,
+        paidAmountCents: isEditing ? transaction!.paidAmountCents : 0,
+        lastPaymentAt: isEditing ? transaction!.lastPaymentAtCivil : undefined,
+        creditPaymentIds: isEditing ? transaction!.creditPaymentIds : [],
+        applyCreditMarkup: isCreditType ? markupApplies : undefined,
+        markupPercentage: markupApplies ? markupPercent : undefined,
         markupApplied: false,
         markupCents: 0,
       });
@@ -692,7 +715,12 @@ export const CreateTransactionForm: React.FC<Props> = ({
                 className={styles.input}
                 value={dateCivil}
                 max={todayCivilDate()}
-                onChange={(e) => setDateCivil(e.target.value)}
+                onChange={(e) => {
+                  setDateCivil(e.target.value);
+                  if (!dueTouched && e.target.value) {
+                    setDueDateCivil(endOfMonthCivil(e.target.value));
+                  }
+                }}
                 required
               />
             </div>
@@ -727,16 +755,40 @@ export const CreateTransactionForm: React.FC<Props> = ({
               )}
             </div>
           </div>
+          {isCreditType && (
+            <div className={styles.formGroup}>
+              <label className={styles.label} htmlFor="fiado-due-date">
+                Vencimento do fiado *
+              </label>
+              <input
+                id="fiado-due-date"
+                type="date"
+                className={styles.input}
+                value={dueDateCivil}
+                min={dateCivil}
+                onChange={(e) => {
+                  setDueDateCivil(e.target.value);
+                  setDueTouched(true);
+                }}
+                required
+              />
+              <p className={styles.priceUpdateHint}>
+                Padrão: fim do mês da venda. Pode ajustar por venda.
+              </p>
+            </div>
+          )}
           {editingPaidCredit && (
             <p className={styles.priceUpdateHint}>
-              Este fiado já foi recebido; editar não reabre o recebimento.
+              {transaction!.isPaid
+                ? "Este fiado já foi recebido; editar não reabre o recebimento."
+                : `Este fiado já recebeu ${formatCurrency(transaction!.paidAmountCents)}; editar mantém o valor recebido e o saldo se ajusta.`}
             </p>
           )}
         </div>
 
         {/* Discount + description */}
         <div className={styles.section}>
-          {["sale", "credit_sale", "purchase", "service"].includes(type) && (
+          {["sale", "credit_sale", "purchase", "service", "credit_service"].includes(type) && (
             <div className={styles.formGroup}>
               <label className={styles.label}>Desconto (R$)</label>
               <input
@@ -782,7 +834,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
             {creditMarkupCents > 0 && (
               <div className={styles.summaryRow}>
                 <span className={styles.summaryLabel}>
-                  Acréscimo fiado (10%)
+                  Acréscimo fiado ({markupPercentLabel}%)
                 </span>
                 <span className={styles.summaryValue}>
                   + {formatCurrency(creditMarkupCents)}
@@ -799,7 +851,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
         )}
 
         {/* Fiado notice */}
-        {type === "credit_sale" && (
+        {isCreditType && (
           <div className={styles.notice}>
             <svg
               width="14"
@@ -814,8 +866,9 @@ export const CreateTransactionForm: React.FC<Props> = ({
               <line x1="12" y1="9" x2="12" y2="13" />
               <line x1="12" y1="17" x2="12.01" y2="17" />
             </svg>
-            Venda registrada como <strong>fiado</strong> — estoque debitado
-            agora, recebimento pendente.
+            {type === "credit_sale" ? "Venda" : "Serviço"} registrado como{" "}
+            <strong>fiado</strong> — recebimento pendente, vencendo em{" "}
+            {dueDateCivil.split("-").reverse().join("/")}.
           </div>
         )}
 

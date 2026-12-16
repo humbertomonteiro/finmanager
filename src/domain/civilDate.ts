@@ -105,6 +105,26 @@ export function startOfMonthCivil(civil: string): string {
   return `${civil.slice(0, 8)}01`;
 }
 
+/** Último dia civil do mês da data (vencimento padrão do fiado). */
+export function endOfMonthCivil(civil: string): string {
+  assertCivilDate(civil);
+  const [year, month] = civil.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${civil.slice(0, 8)}${String(lastDay).padStart(2, "0")}`;
+}
+
+/** Diferença em dias civis: positivo quando `to` está depois de `from`. */
+export function diffDaysCivil(from: string, to: string): number {
+  const fromMs = civilDateToDate(from).getTime();
+  const toMs = civilDateToDate(to).getTime();
+  return Math.round((toMs - fromMs) / 86_400_000);
+}
+
+export function monthKeyCivil(civil: string): string {
+  assertCivilDate(civil);
+  return civil.slice(0, 7);
+}
+
 export interface CivilPeriod {
   startCivil?: string;
   endCivil?: string;

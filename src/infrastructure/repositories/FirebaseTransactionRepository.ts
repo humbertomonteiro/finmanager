@@ -30,6 +30,13 @@ import {
   withCostSnapshots,
 } from "../../domain/services/stockDeltas";
 import { assertOwned, requireUid, type UidProvider } from "./owner";
+import { CreditPayment, toReceiptPaymentMethod } from "../../domain/entities/CreditPayment";
+import { todayCivilDate } from "../../domain/civilDate";
+import {
+  normalizeNameKey,
+  saleDescription,
+} from "../../domain/services/fiado";
+import { creditPaymentToFirestore } from "./FirebaseCreditPaymentRepository";
 import {
   productFromFirestore,
   productToFirestore,
@@ -141,22 +148,107 @@ export class TransactionRepository implements ITransactionRepository {
     }
   }
 
+  /**
+   * Quita o saldo restante desta venda registrando um pagamento de fiado
+   * (o histórico e o caixa enxergam o recebimento como qualquer outro).
+   */
   async markAsPaid(id: string, paymentMethod: PaymentMethod = "pix"): Promise<void> {
     const uid = requireUid(this.getUid);
+    const method = toReceiptPaymentMethod(paymentMethod);
+    const docRef = doc(db, this.collectionName, id);
+    const paymentRef = doc(collection(db, "creditPayments"));
+    const today = todayCivilDate();
+    // Saldo do cliente antes da quitação, para o recibo mostrar o restante certo.
+    const allSnap = await getDocs(
+      query(collection(db, this.collectionName), where("userId", "==", uid))
+    );
+    const allTransactions = allSnap.docs.map((d) =>
+      transactionFromFirestore(d.data(), d.id)
+    );
+    const target = allTransactions.find((t) => t.id === id);
+    const customerOpenTotal = target
+      ? allTransactions
+          .filter(
+            (t) =>
+              t.isCredit &&
+              t.remainingCents > 0 &&
+              ((target.customerId && t.customerId === target.customerId) ||
+                (!t.customerId &&
+                  normalizeNameKey(t.customerName ?? "") ===
+                    normalizeNameKey(target.customerName ?? "")))
+          )
+          .reduce((sum, t) => sum + t.remainingCents, 0)
+      : 0;
     try {
-      const docRef = doc(db, this.collectionName, id);
-      const snap = await getDoc(docRef);
-      if (!snap.exists()) throw new Error("Transação não encontrada.");
-      assertOwned(snap.data(), uid);
-      const transaction = transactionFromFirestore(snap.data(), id);
-      transaction.markAsPaid(paymentMethod);
-      await setDoc(docRef, transactionToFirestore(transaction, uid));
+      await runTransaction(db as Firestore, async (firestoreTx) => {
+        const snap = await firestoreTx.get(docRef);
+        if (!snap.exists()) throw new Error("Transação não encontrada.");
+        assertOwned(snap.data(), uid);
+        const transaction = transactionFromFirestore(snap.data(), id);
+        if (!transaction.isCredit) {
+          throw new Error("Apenas vendas fiado podem ser marcadas como pagas.");
+        }
+        if (transaction.remainingCents <= 0) {
+          throw new Error("Este fiado já está quitado.");
+        }
+        if (today < transaction.dateCivil) {
+          throw new Error("A data de recebimento não pode ser anterior à venda.");
+        }
+        const payment = new CreditPayment({
+          id: paymentRef.id,
+          userId: uid,
+          customerId: transaction.customerId,
+          customerName: transaction.customerName ?? "Cliente",
+          amountCents: transaction.remainingCents,
+          date: today,
+          paymentMethod: method,
+          allocations: [
+            {
+              transactionId: id,
+              amountCents: transaction.remainingCents,
+              description: saleDescription(transaction),
+              remainingAfterCents: 0,
+            },
+          ],
+          remainingAfterCents: Math.max(
+            customerOpenTotal - transaction.remainingCents,
+            0
+          ),
+          status: "active",
+        });
+        transaction.markAsPaid(method, today);
+        const updated = new Transaction({
+          ...transaction.toDTO(),
+          creditPaymentIds: [...transaction.creditPaymentIds, paymentRef.id],
+        });
+        firestoreTx.set(paymentRef, creditPaymentToFirestore(payment, uid));
+        firestoreTx.set(docRef, transactionToFirestore(updated, uid));
+      });
     } catch (error) {
       console.error(`Erro ao marcar transação ${id} como paga:`, error);
       throw error instanceof Error
         ? error
         : new Error("Erro ao registrar o pagamento.");
     }
+  }
+
+  async updateDueDate(id: string, dueDateCivil: string): Promise<void> {
+    const uid = requireUid(this.getUid);
+    const docRef = doc(db, this.collectionName, id);
+    await runTransaction(db as Firestore, async (firestoreTx) => {
+      const snap = await firestoreTx.get(docRef);
+      if (!snap.exists()) throw new Error("Transação não encontrada.");
+      assertOwned(snap.data(), uid);
+      const transaction = transactionFromFirestore(snap.data(), id);
+      if (!transaction.isCredit) {
+        throw new Error("Só fiado tem vencimento editável.");
+      }
+      const updated = new Transaction({
+        ...transaction.toDTO(),
+        dueDate: dueDateCivil,
+      });
+      firestoreTx.set(docRef, transactionToFirestore(updated, uid));
+    });
   }
 
   async delete(id: string): Promise<void> {
@@ -166,6 +258,12 @@ export class TransactionRepository implements ITransactionRepository {
       const snap = await getDoc(docRef);
       if (!snap.exists()) return;
       assertOwned(snap.data(), uid);
+      const transaction = transactionFromFirestore(snap.data(), id);
+      if (transaction.isCredit && transaction.paidAmountCents > 0) {
+        throw new Error(
+          "Este fiado tem pagamento registrado. Desfaça o pagamento na tela de fiados antes de excluir a venda."
+        );
+      }
       await deleteDoc(docRef);
     } catch (error) {
       console.error(`Erro ao excluir transação ${id}:`, error);
@@ -173,6 +271,15 @@ export class TransactionRepository implements ITransactionRepository {
         ? error
         : new Error("Erro ao excluir a transação.");
     }
+  }
+
+  async deleteForReset(id: string): Promise<void> {
+    const uid = requireUid(this.getUid);
+    const docRef = doc(db, this.collectionName, id);
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return;
+    assertOwned(snap.data(), uid);
+    await deleteDoc(docRef);
   }
 
   /**
@@ -338,6 +445,11 @@ export class TransactionRepository implements ITransactionRepository {
       if (!snap.exists()) return;
       assertOwned(snap.data(), uid);
       const original = transactionFromFirestore(snap.data(), id);
+      if (original.isCredit && original.paidAmountCents > 0) {
+        throw new Error(
+          "Este fiado tem pagamento registrado. Desfaça o pagamento na tela de fiados antes de excluir a venda."
+        );
+      }
 
       if (original.affectsStock) {
         const loaded = await this.loadProductsInTransaction(

@@ -1,4 +1,5 @@
 import { civilInPeriod, type CivilPeriod } from "../civilDate";
+import type { CreditPayment } from "../entities/CreditPayment";
 import type { Transaction } from "../entities/Transaction";
 
 /**
@@ -55,7 +56,8 @@ function isServiceSale(t: Transaction): boolean {
 
 export function summarizeTransactions(
   transactions: Transaction[],
-  period?: CivilPeriod
+  period?: CivilPeriod,
+  creditPayments: CreditPayment[] = []
 ): FinancialSummary {
   let productAccrualBaseCents = 0;
   let serviceAccrualCents = 0;
@@ -75,6 +77,7 @@ export function summarizeTransactions(
   let productSaleCount = 0;
   let serviceCount = 0;
   let productRevenueForTicket = 0;
+  let serviceRevenueForTicket = 0;
 
   for (const t of transactions) {
     const inAccrualPeriod = civilInPeriod(t.dateCivil, period);
@@ -102,9 +105,13 @@ export function summarizeTransactions(
         }
       } else if (isServiceSale(t)) {
         serviceCount += 1;
-        serviceAccrualCents += t.valueCents;
+        // Competência do serviço é a base; o acréscimo de fiado é receita
+        // financeira separada (sem custo), como nos produtos.
+        serviceAccrualCents += t.baseValueCents;
+        creditMarkupCents += t.markupCents;
+        serviceRevenueForTicket += t.valueCents;
         if (t.serviceCostCents !== undefined) {
-          serviceGrossProfitCents += t.valueCents - t.serviceCostCents;
+          serviceGrossProfitCents += t.baseValueCents - t.serviceCostCents;
         } else {
           servicesWithoutCost += 1;
         }
@@ -117,7 +124,7 @@ export function summarizeTransactions(
     if (inCashPeriod) {
       if (t.type === "sale") cashSalesCents += t.valueCents;
       else if (t.type === "service") cashServicesCents += t.valueCents;
-      else if (t.isCredit && t.isPaid) cashCreditReceivedCents += t.valueCents;
+      // Fiado entra no caixa pelos pagamentos (abaixo), nunca pelo total.
       else if (t.type === "aporte") capitalContributionsCents += t.valueCents;
       else if (t.type === "purchase" || t.type === "payment") {
         cashOutflowCents += t.valueCents;
@@ -125,8 +132,35 @@ export function summarizeTransactions(
     }
   }
 
-  const receivable = transactions.filter((t) => t.isCredit && !t.isPaid);
-  const receivableCents = receivable.reduce((sum, t) => sum + t.valueCents, 0);
+  // Caixa do fiado: cada pagamento ativo conta na sua data. Recebido
+  // legado sem registro de pagamento (fiado pago antes desta etapa)
+  // conta pelo saldo recebido na data do último recebimento.
+  const activePayments = creditPayments.filter((p) => p.isActive);
+  const allocatedBySale = new Map<string, number>();
+  for (const payment of activePayments) {
+    if (civilInPeriod(payment.dateCivil, period)) {
+      cashCreditReceivedCents += payment.amountCents;
+    }
+    for (const allocation of payment.allocations) {
+      allocatedBySale.set(
+        allocation.transactionId,
+        (allocatedBySale.get(allocation.transactionId) ?? 0) + allocation.amountCents
+      );
+    }
+  }
+  for (const t of transactions) {
+    if (!t.isCredit) continue;
+    const allocated = t.id ? allocatedBySale.get(t.id) ?? 0 : 0;
+    const legacyPaid = t.paidAmountCents - allocated;
+    if (legacyPaid <= 0) continue;
+    const cashDate = t.cashDateCivil;
+    if (cashDate !== null && civilInPeriod(cashDate, period)) {
+      cashCreditReceivedCents += legacyPaid;
+    }
+  }
+
+  const receivable = transactions.filter((t) => t.isCredit && t.remainingCents > 0);
+  const receivableCents = receivable.reduce((sum, t) => sum + t.remainingCents, 0);
 
   const accrualRevenueCents =
     productAccrualBaseCents + creditMarkupCents + serviceAccrualCents;
@@ -161,6 +195,6 @@ export function summarizeTransactions(
     productTicketCents:
       productSaleCount > 0 ? Math.round(productRevenueForTicket / productSaleCount) : 0,
     serviceTicketCents:
-      serviceCount > 0 ? Math.round(serviceAccrualCents / serviceCount) : 0,
+      serviceCount > 0 ? Math.round(serviceRevenueForTicket / serviceCount) : 0,
   };
 }

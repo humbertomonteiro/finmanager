@@ -1,472 +1,744 @@
 // src/presenters/components/sections/transaction/CreditSalesList/index.tsx
-import { useState, useMemo, useEffect } from "react";
+import { useMemo, useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useTransaction } from "../../../../contexts/TransactionContext";
-import { Transaction, type PaymentMethod } from "../../../../../domain/entities/Transaction";
+import { useCustomer } from "../../../../contexts/CustomerContext";
+import { useSettings } from "../../../../contexts/SettingsContext";
+import { PAYMENT_METHOD_LABELS, type PaymentMethod } from "../../../../../domain/entities/Transaction";
+import { FiadoCharge } from "../../../../../domain/entities/FiadoCharge";
+import type { CreditPayment, ReceiptPaymentMethod } from "../../../../../domain/entities/CreditPayment";
+import { formatCivilDate, todayCivilDate } from "../../../../../domain/civilDate";
+import {
+  moneyCentsToInput,
+  parseMoneyToCents,
+  tryParseMoneyToCents,
+} from "../../../../../domain/money";
+import {
+  allocatePayment,
+  buildFiadoGroups,
+  dueLabel,
+  isOverdueSale,
+  normalizeNameKey,
+  saleDescription,
+  summarizeFiado,
+  type FiadoCustomerGroup,
+} from "../../../../../domain/services/fiado";
+import {
+  buildChargeMessage,
+  buildWhatsAppUrl,
+  chooseChargeTemplateKind,
+  normalizeBrazilianPhone,
+} from "../../../../../domain/services/whatsapp";
+import {
+  buildReceiptText,
+  paymentReceiptData,
+} from "../../../../../domain/services/receipt";
+import { shareReceiptImage } from "../../../../../infrastructure/receipt/receiptImage";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import styles from "./creditSalesList.module.css";
 
-type CreditTab = "pending" | "paid" | "all";
+type FiadoTab = "open" | "settled";
+
+const RECEIPT_METHODS: ReceiptPaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
+
+function formatChargeMoment(sentAt: string): string {
+  const date = new Date(sentAt);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Fortaleza",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
 
 export const CreditSalesList: React.FC = () => {
-  const { transactions, markAsPaid } = useTransaction();
-  const [receiptMethod, setReceiptMethod] = useState<PaymentMethod>("pix");
-  const [activeTab, setActiveTab] = useState<CreditTab>("pending");
-  const [loading, setLoading] = useState<string | null>(null);
+  const {
+    transactions,
+    creditPayments,
+    fiadoCharges,
+    registerFiadoPayment,
+    undoFiadoPayment,
+    recordFiadoCharge,
+    updateFiadoDueDate,
+  } = useTransaction();
+  const { customers } = useCustomer();
+  const { settings } = useSettings();
+
+  const today = todayCivilDate();
+  const [tab, setTab] = useState<FiadoTab>("open");
   const [search, setSearch] = useState("");
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [bulkLoading, setBulkLoading] = useState(false);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [paymentKey, setPaymentKey] = useState<string | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentDate, setPaymentDate] = useState(today);
+  const [paymentMethod, setPaymentMethod] = useState<ReceiptPaymentMethod>("pix");
+  const [receiptPayment, setReceiptPayment] = useState<CreditPayment | null>(null);
+  const [dueEdits, setDueEdits] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
 
-  const credits = useMemo(
+  const summary = useMemo(
+    () => summarizeFiado(transactions, today),
+    [transactions, today]
+  );
+  const groups = useMemo(
+    () => buildFiadoGroups(transactions, customers, fiadoCharges, today),
+    [transactions, customers, fiadoCharges, today]
+  );
+  const openGroups = useMemo(
+    () => groups.filter((g) => g.openSales.length > 0),
+    [groups]
+  );
+  const settledSales = useMemo(
     () =>
-      transactions.filter(
-        (t) => t.type === "credit_sale" || t.type === "credit_service"
-      ),
-    [transactions]
+      groups
+        .flatMap((g) => g.settledSales.map((sale) => ({ group: g, sale })))
+        .sort((a, b) =>
+          (b.sale.paidAtCivil ?? b.sale.dateCivil) <
+          (a.sale.paidAtCivil ?? a.sale.dateCivil)
+            ? -1
+            : 1
+        ),
+    [groups]
   );
 
-  const pending = useMemo(() => credits.filter((t) => !t.isPaid), [credits]);
-  const paid = useMemo(() => credits.filter((t) => t.isPaid), [credits]);
+  const visibleGroups = useMemo(() => {
+    const q = normalizeNameKey(search);
+    if (!q) return openGroups;
+    return openGroups.filter((g) => normalizeNameKey(g.customerName).includes(q));
+  }, [openGroups, search]);
 
-  // Lista filtrada por aba + busca
-  const displayed = useMemo(() => {
-    let list =
-      activeTab === "pending" ? pending : activeTab === "paid" ? paid : credits;
-
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      list = list.filter((t) =>
-        (t.customerName || "").toLowerCase().includes(q)
-      );
-    }
-
-    return [...list].sort(
-      (a, b) =>
-        new Date(b.date as Date).getTime() - new Date(a.date as Date).getTime()
+  const paymentsForGroup = (group: FiadoCustomerGroup) =>
+    creditPayments.filter(
+      (p) =>
+        (group.customerId && p.customerId === group.customerId) ||
+        (!p.customerId &&
+          normalizeNameKey(p.customerName) === normalizeNameKey(group.customerName))
     );
-  }, [activeTab, pending, paid, credits, search]);
 
-  // Totais calculados sobre a lista visível (reagem à busca)
-  const displayedPending = useMemo(
-    () => displayed.filter((t) => !t.isPaid),
-    [displayed]
-  );
-  const displayedPaid = useMemo(
-    () => displayed.filter((t) => t.isPaid),
-    [displayed]
-  );
-
-  const totalPending = useMemo(
-    () => displayedPending.reduce((s, t) => s + t.valueCents, 0),
-    [displayedPending]
-  );
-  const totalPaid = useMemo(
-    () => displayedPaid.reduce((s, t) => s + t.valueCents, 0),
-    [displayedPaid]
-  );
-  const totalAll = totalPending + totalPaid;
-
-  // ── Seleção múltipla ──────────────────────────────────────────────────────
-  const pendingDisplayedIds = useMemo(
-    () => displayedPending.map((t) => t.id!).filter(Boolean),
-    [displayedPending]
-  );
-
-  const allSelected =
-    pendingDisplayedIds.length > 0 &&
-    pendingDisplayedIds.every((id) => selectedIds.has(id));
-
-  const selectedTotal = useMemo(
-    () =>
-      displayed
-        .filter((t) => t.id && selectedIds.has(t.id))
-        .reduce((s, t) => s + t.valueCents, 0),
-    [displayed, selectedIds]
-  );
-
-  // Limpa seleção quando o filtro de busca muda
-  useEffect(() => {
-    setSelectedIds(new Set());
-  }, [search]);
-
-  const enterSelectionMode = () => {
-    setSelectionMode(true);
-    setSelectedIds(new Set());
-  };
-
-  const exitSelectionMode = () => {
-    setSelectionMode(false);
-    setSelectedIds(new Set());
-  };
-
-  const toggleSelect = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
+  const handleChargeClick = (group: FiadoCustomerGroup, phoneDigits: string) => {
+    const templateKind = chooseChargeTemplateKind(group.openSales, today);
+    const charge = new FiadoCharge({
+      customerId: group.customerId,
+      customerName: group.customerName,
+      sentAt: new Date().toISOString(),
+      templateKind,
+      totalCents: group.totalRemainingCents,
+      dueDate: group.earliestDue,
+      phone: phoneDigits,
+    });
+    recordFiadoCharge(charge).catch((err) => {
+      setFeedback({
+        message: `A cobrança abriu no WhatsApp, mas não consegui registrar o envio: ${errorMessage(err)}`,
+        ok: false,
+      });
     });
   };
 
-  const toggleSelectAll = () => {
-    if (allSelected) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(pendingDisplayedIds));
-    }
+  const openPaymentPanel = (group: FiadoCustomerGroup) => {
+    setPaymentKey(group.key);
+    setExpandedKey(group.key);
+    setPaymentAmount(moneyCentsToInput(group.totalRemainingCents));
+    setPaymentDate(today);
+    setPaymentMethod("pix");
+    setFeedback(null);
   };
 
-  const handleMarkPaid = async (t: Transaction) => {
-    if (
-      !confirm(
-        `Confirmar recebimento de ${formatCurrency(t.valueCents)} de ${
-          t.customerName
-        }?`
-      )
-    )
-      return;
-    setLoading(t.id ?? null);
+  const handleRegisterPayment = async (group: FiadoCustomerGroup) => {
+    setBusy(`pay-${group.key}`);
+    setFeedback(null);
     try {
-      await markAsPaid(t.id!, receiptMethod);
+      const amountCents = parseMoneyToCents(paymentAmount);
+      const payment = await registerFiadoPayment({
+        customerId: group.customerId,
+        customerName: group.customerName,
+        amountCents,
+        dateCivil: paymentDate,
+        paymentMethod,
+      });
+      setPaymentKey(null);
+      setReceiptPayment(payment);
+      setFeedback({
+        message:
+          payment.remainingAfterCents > 0
+            ? `Pagamento registrado. Saldo restante de ${group.customerName}: ${formatCurrency(payment.remainingAfterCents)}.`
+            : `Pagamento registrado. ${group.customerName} quitou o fiado.`,
+        ok: true,
+      });
     } catch (err) {
-      alert(`Erro: ${errorMessage(err)}`);
+      setFeedback({ message: errorMessage(err), ok: false });
     } finally {
-      setLoading(null);
+      setBusy(null);
     }
   };
 
-  const handleMarkSelectedPaid = async () => {
-    if (selectedIds.size === 0) return;
-    // Segurança: só processa IDs que estão visíveis na tela agora
-    const visiblePendingIds = new Set(displayedPending.map((t) => t.id).filter(Boolean));
-    const safeIds = new Set([...selectedIds].filter((id) => visiblePendingIds.has(id)));
-    if (safeIds.size === 0) return;
-
-    const safeTotal = displayedPending
-      .filter((t) => t.id && safeIds.has(t.id))
-      .reduce((s, t) => s + t.valueCents, 0);
-
+  const handleUndoPayment = async (payment: CreditPayment) => {
     if (
       !confirm(
-        `Confirmar recebimento de ${safeIds.size} ${
-          safeIds.size === 1 ? "fiado" : "fiados"
-        } totalizando ${formatCurrency(safeTotal)}?`
+        `Desfazer o pagamento de ${formatCurrency(payment.amountCents)} de ${payment.customerName}? Os saldos voltam ao que eram.`
       )
-    )
+    ) {
       return;
-    setBulkLoading(true);
+    }
+    setBusy(`undo-${payment.id}`);
     try {
-      const toUpdate = transactions.filter(
-        (t) => t.id && safeIds.has(t.id) && !t.isPaid
+      await undoFiadoPayment(payment.id!);
+      if (receiptPayment?.id === payment.id) setReceiptPayment(null);
+      setFeedback({ message: "Pagamento desfeito e saldos restaurados.", ok: true });
+    } catch (err) {
+      setFeedback({ message: errorMessage(err), ok: false });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSaveDueDate = async (saleId: string) => {
+    const due = dueEdits[saleId];
+    if (!due) return;
+    setBusy(`due-${saleId}`);
+    try {
+      await updateFiadoDueDate(saleId, due);
+      setDueEdits((prev) => {
+        const next = { ...prev };
+        delete next[saleId];
+        return next;
+      });
+      setFeedback({ message: "Vencimento atualizado.", ok: true });
+    } catch (err) {
+      setFeedback({ message: errorMessage(err), ok: false });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleReceiptImage = async (payment: CreditPayment) => {
+    setBusy(`receipt-${payment.id}`);
+    try {
+      const delivered = await shareReceiptImage(
+        paymentReceiptData(payment, settings.shopName)
       );
-      for (const t of toUpdate) {
-        await markAsPaid(t.id!, receiptMethod);
-      }
-      exitSelectionMode();
+      setFeedback({
+        message:
+          delivered === "shared"
+            ? "Recibo em imagem pronto para enviar."
+            : "Recibo em imagem baixado. Anexe no WhatsApp do cliente.",
+        ok: true,
+      });
     } catch (err) {
-      alert(`Erro: ${errorMessage(err)}`);
+      setFeedback({ message: errorMessage(err), ok: false });
     } finally {
-      setBulkLoading(false);
+      setBusy(null);
     }
   };
 
-  const fmtDate = (d?: Date) =>
-    d ? new Date(d).toLocaleDateString("pt-BR") : "—";
+  const receiptTextUrl = (payment: CreditPayment, group?: FiadoCustomerGroup) => {
+    const phoneDigits = normalizeBrazilianPhone(group?.phone);
+    if (!phoneDigits) return null;
+    return buildWhatsAppUrl(
+      phoneDigits,
+      buildReceiptText(paymentReceiptData(payment, settings.shopName))
+    );
+  };
 
-  // Maiores devedores calculados sobre a lista pendente visível
-  const byCustomer = useMemo(() => {
-    return displayedPending.reduce<
-      Record<string, { total: number; count: number }>
-    >((acc, t) => {
-      const name = t.customerName || "Sem nome";
-      if (!acc[name]) acc[name] = { total: 0, count: 0 };
-      acc[name].total += t.valueCents;
-      acc[name].count += 1;
-      return acc;
-    }, {});
-  }, [displayedPending]);
-
-  const isFiltering = search.trim().length > 0;
+  const parsedPaymentCents = tryParseMoneyToCents(paymentAmount);
 
   return (
     <div className={styles.container}>
-      {/* Summary cards */}
       <div className={styles.summaryGrid}>
         <div className={`${styles.summaryCard} ${styles.summaryPending}`}>
-          <div className={styles.summaryLabel}>
-            Pendentes{isFiltering ? " (filtrado)" : ""}
-          </div>
+          <div className={styles.summaryLabel}>Total a receber</div>
           <div className={`${styles.summaryCount} ${styles.countPending}`}>
-            {displayedPending.length}
+            {formatCurrency(summary.totalReceivableCents)}
           </div>
           <div className={styles.summaryAmount}>
-            {formatCurrency(totalPending)}
+            {summary.openSaleCount} {summary.openSaleCount === 1 ? "venda" : "vendas"} ·{" "}
+            {summary.customerCount} {summary.customerCount === 1 ? "cliente" : "clientes"}
           </div>
         </div>
-
-        <div className={`${styles.summaryCard} ${styles.summaryPaid}`}>
-          <div className={styles.summaryLabel}>
-            Recebidas{isFiltering ? " (filtrado)" : ""}
-          </div>
-          <div className={`${styles.summaryCount} ${styles.countPaid}`}>
-            {displayedPaid.length}
+        <div className={`${styles.summaryCard} ${styles.summaryOverdue}`}>
+          <div className={styles.summaryLabel}>Atrasado</div>
+          <div className={`${styles.summaryCount} ${styles.countOverdue}`}>
+            {formatCurrency(summary.overdueCents)}
           </div>
           <div className={styles.summaryAmount}>
-            {formatCurrency(totalPaid)}
+            {summary.overdueSaleCount}{" "}
+            {summary.overdueSaleCount === 1 ? "venda vencida" : "vendas vencidas"}
           </div>
         </div>
-
         <div className={styles.summaryCard}>
-          <div className={styles.summaryLabel}>
-            Total{isFiltering ? " (filtrado)" : " geral"}
+          <div className={styles.summaryLabel}>Vence este mês</div>
+          <div className={styles.summaryCount}>
+            {formatCurrency(summary.dueThisMonthCents)}
           </div>
-          <div className={styles.summaryCount}>{displayed.length}</div>
-          <div className={styles.summaryAmount}>{formatCurrency(totalAll)}</div>
+          <div className={styles.summaryAmount}>ainda dentro do prazo</div>
         </div>
       </div>
 
-      {/* Maiores devedores */}
-      {activeTab === "pending" && Object.keys(byCustomer).length > 0 && (
-        <div className={styles.debtorsSection}>
-          <div className={styles.sectionTitle}>
-            Maiores devedores{isFiltering ? " (resultado da busca)" : ""}
-          </div>
-          <div className={styles.debtorsList}>
-            {Object.entries(byCustomer)
-              .sort((a, b) => b[1].total - a[1].total)
-              .slice(0, 4)
-              .map(([name, data]) => (
-                <div key={name} className={styles.debtorChip}>
-                  <div className={styles.debtorAvatar}>
-                    {name.slice(0, 2).toUpperCase()}
-                  </div>
-                  <div>
-                    <div className={styles.debtorName}>{name}</div>
-                    <div className={styles.debtorMeta}>
-                      {data.count}{" "}
-                      {data.count === 1 ? "pendência" : "pendências"}
-                    </div>
-                  </div>
-                  <div className={styles.debtorAmount}>
-                    {formatCurrency(data.total)}
-                  </div>
-                </div>
-              ))}
-          </div>
-        </div>
+      {feedback && (
+        <p
+          className={`${styles.feedback} ${feedback.ok ? styles.feedbackOk : styles.feedbackError}`}
+          role="status"
+        >
+          {feedback.message}
+        </p>
       )}
 
-      {/* Tabs + search + botão selecionar */}
+      {receiptPayment && (
+        <section className={styles.receiptPanel} aria-label="Recibo do pagamento">
+          <div>
+            <strong>Recibo do pagamento</strong>
+            <p className={styles.hint}>
+              {formatCurrency(receiptPayment.amountCents)} de {receiptPayment.customerName} em{" "}
+              {formatCivilDate(receiptPayment.dateCivil)} via{" "}
+              {PAYMENT_METHOD_LABELS[receiptPayment.paymentMethod as PaymentMethod]}.{" "}
+              {receiptPayment.remainingAfterCents > 0
+                ? `Saldo restante: ${formatCurrency(receiptPayment.remainingAfterCents)}.`
+                : "Conta quitada."}
+            </p>
+          </div>
+          <div className={styles.receiptActions}>
+            {(() => {
+              const group = groups.find(
+                (g) =>
+                  (receiptPayment.customerId && g.customerId === receiptPayment.customerId) ||
+                  normalizeNameKey(g.customerName) ===
+                    normalizeNameKey(receiptPayment.customerName)
+              );
+              const url = receiptTextUrl(receiptPayment, group);
+              return url ? (
+                <a className={styles.btnWhats} href={url} target="_blank" rel="noreferrer">
+                  Recibo em texto (WhatsApp)
+                </a>
+              ) : (
+                <span className={styles.hint}>
+                  Sem telefone válido para o recibo em texto.
+                </span>
+              );
+            })()}
+            <button
+              type="button"
+              className={styles.btnSecondary}
+              disabled={busy === `receipt-${receiptPayment.id}`}
+              onClick={() => handleReceiptImage(receiptPayment)}
+            >
+              {busy === `receipt-${receiptPayment.id}`
+                ? "Gerando imagem…"
+                : "Recibo em imagem"}
+            </button>
+            <button
+              type="button"
+              className={styles.btnGhost}
+              onClick={() => setReceiptPayment(null)}
+            >
+              Fechar
+            </button>
+          </div>
+        </section>
+      )}
+
       <div className={styles.controls}>
-        <div className={styles.tabs}>
-          {(["pending", "paid", "all"] as CreditTab[]).map((tab) => (
-            <button
-              key={tab}
-              className={`${styles.tab} ${activeTab === tab ? styles.tabActive : ""}`}
-              onClick={() => {
-                setActiveTab(tab);
-                exitSelectionMode();
-              }}
-            >
-              {tab === "pending"
-                ? `⏳ Pendentes (${pending.length})`
-                : tab === "paid"
-                ? `✓ Pagas (${paid.length})`
-                : `Todas (${credits.length})`}
-            </button>
-          ))}
+        <div className={styles.tabs} role="tablist" aria-label="Fiados">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "open"}
+            className={`${styles.tab} ${tab === "open" ? styles.tabActive : ""}`}
+            onClick={() => setTab("open")}
+          >
+            Em aberto ({openGroups.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "settled"}
+            className={`${styles.tab} ${tab === "settled" ? styles.tabActive : ""}`}
+            onClick={() => setTab("settled")}
+          >
+            Quitados ({settledSales.length})
+          </button>
         </div>
-
-        <div className={styles.searchBox}>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <circle cx="11" cy="11" r="8" />
-            <path d="m21 21-4.35-4.35" />
-          </svg>
-          <input
-            type="text"
-            placeholder="Buscar cliente..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search && (
-            <button
-              onClick={() => setSearch("")}
-              style={{ background: "none", border: "none", color: "var(--text-3)", cursor: "pointer", fontSize: 16, lineHeight: 1, padding: "0 2px" }}
-              aria-label="Limpar busca"
-            >
-              ×
-            </button>
-          )}
-        </div>
-
-        {/* Botão Selecionar — só na aba pendentes */}
-        {activeTab === "pending" && displayedPending.length > 0 && (
-          <>
-            <select
-              className={styles.btnSelect}
-              value={receiptMethod}
-              onChange={(e) => setReceiptMethod(e.target.value as PaymentMethod)}
-              aria-label="Forma de recebimento"
-            >
-              <option value="pix">Receber via Pix</option>
-              <option value="dinheiro">Receber em dinheiro</option>
-              <option value="cartao">Receber no cartão</option>
-              <option value="outro">Outra forma</option>
-            </select>
-            <button
-              className={`${styles.btnSelect} ${selectionMode ? styles.btnSelectActive : ""}`}
-              onClick={selectionMode ? exitSelectionMode : enterSelectionMode}
-            >
-              {selectionMode ? "Cancelar" : "Selecionar"}
-            </button>
-          </>
+        {tab === "open" && (
+          <div className={styles.searchBox}>
+            <input
+              type="search"
+              placeholder="Buscar cliente..."
+              aria-label="Buscar cliente"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
         )}
       </div>
 
-      {/* Barra de seleção múltipla */}
-      {selectionMode && (
-        <div className={styles.selectionBar}>
-          <div className={styles.selectionBarLeft}>
-            <button
-              className={`${styles.checkboxBtn} ${allSelected ? styles.checkboxChecked : ""}`}
-              onClick={toggleSelectAll}
-              aria-label={allSelected ? "Desmarcar todos" : "Selecionar todos"}
-            >
-              {allSelected ? (
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              ) : null}
-            </button>
-            <span className={styles.selectionInfo}>
-              {selectedIds.size === 0
-                ? "Nenhum selecionado"
-                : `${selectedIds.size} selecionado${selectedIds.size > 1 ? "s" : ""}`}
-            </span>
-            {selectedIds.size > 0 && (
-              <span className={styles.selectionTotal}>
-                {formatCurrency(selectedTotal)}
-              </span>
-            )}
+      {tab === "settled" ? (
+        settledSales.length === 0 ? (
+          <div className={styles.empty}>
+            <div className={styles.emptyTitle}>Nenhum fiado quitado ainda</div>
+            <div className={styles.emptySub}>
+              Quando um cliente quitar, a venda aparece aqui.
+            </div>
           </div>
-
-          <button
-            className={styles.btnBulkPay}
-            onClick={handleMarkSelectedPaid}
-            disabled={selectedIds.size === 0 || bulkLoading}
-          >
-            {bulkLoading
-              ? "Processando…"
-              : `✓ Confirmar ${selectedIds.size > 0 ? selectedIds.size : ""} recebimento${selectedIds.size > 1 ? "s" : ""}`}
-          </button>
-        </div>
-      )}
-
-      {/* List */}
-      {displayed.length === 0 ? (
+        ) : (
+          <div className={styles.list}>
+            {settledSales.map(({ group, sale }) => (
+              <article key={sale.id} className={`${styles.card} ${styles.cardPaid}`}>
+                <div className={styles.cardHeader}>
+                  <div className={styles.customerInfo}>
+                    <div className={styles.avatar}>
+                      {group.customerName.slice(0, 2).toUpperCase()}
+                    </div>
+                    <div>
+                      <div className={styles.customerName}>{group.customerName}</div>
+                      <div className={styles.cardDate}>
+                        {saleDescription(sale)} · venda em {formatCivilDate(sale.dateCivil)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className={`${styles.amount} ${styles.amountPaid}`}>
+                    {formatCurrency(sale.valueCents)}
+                  </div>
+                </div>
+                <span className={styles.paidBadge}>
+                  Quitado em {formatCivilDate(sale.paidAtCivil ?? sale.lastPaymentAtCivil)}
+                </span>
+              </article>
+            ))}
+          </div>
+        )
+      ) : visibleGroups.length === 0 ? (
         <div className={styles.empty}>
-          <div className={styles.emptyIcon}>💸</div>
           <div className={styles.emptyTitle}>
-            {isFiltering
-              ? `Nenhum resultado para "${search}"`
-              : activeTab === "pending"
-              ? "Nenhuma pendência"
-              : "Nenhum registro encontrado"}
+            {search ? `Nenhum cliente para "${search}"` : "Nenhum fiado em aberto"}
           </div>
           <div className={styles.emptySub}>
-            {isFiltering
-              ? "Tente buscar por outro nome."
-              : activeTab === "pending"
-              ? "Todas as contas estão em dia!"
-              : ""}
+            {search ? "Tente outro nome." : "Todas as contas estão em dia."}
           </div>
         </div>
       ) : (
         <div className={styles.list}>
-          {displayed.map((sale) => {
-            const isSelected = !!sale.id && selectedIds.has(sale.id);
-            const isSelectablePending = selectionMode && !sale.isPaid;
-
+          {visibleGroups.map((group) => {
+            const expanded = expandedKey === group.key;
+            const phoneDigits = normalizeBrazilianPhone(group.phone);
+            const templateKind = chooseChargeTemplateKind(group.openSales, today);
+            const chargeMessage = buildChargeMessage({
+              template:
+                templateKind === "overdue"
+                  ? settings.overdueTemplate
+                  : settings.gentleTemplate,
+              customerName: group.customerName,
+              openSales: group.openSales,
+              pixKey: settings.pixKey,
+            });
+            const payments = paymentsForGroup(group);
+            const paymentOpen = paymentKey === group.key;
+            let allocationPreview: ReturnType<typeof allocatePayment> | null = null;
+            let allocationError = "";
+            if (paymentOpen && parsedPaymentCents !== null && parsedPaymentCents > 0) {
+              try {
+                allocationPreview = allocatePayment(group.openSales, parsedPaymentCents);
+              } catch (err) {
+                allocationError = errorMessage(err);
+              }
+            }
             return (
-              <div
-                key={sale.id}
-                className={`${styles.card} ${
-                  sale.isPaid ? styles.cardPaid : styles.cardPending
-                } ${isSelected ? styles.cardSelected : ""} ${
-                  isSelectablePending ? styles.cardSelectable : ""
-                }`}
-                onClick={
-                  isSelectablePending && sale.id
-                    ? () => toggleSelect(sale.id!)
-                    : undefined
-                }
+              <article
+                key={group.key}
+                className={`${styles.card} ${group.hasOverdue ? styles.cardOverdue : styles.cardPending}`}
               >
-                <div className={styles.cardHeader}>
-                  {/* Checkbox de seleção */}
-                  {isSelectablePending && (
-                    <div className={`${styles.checkbox} ${isSelected ? styles.checkboxChecked : ""}`}>
-                      {isSelected && (
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                      )}
-                    </div>
-                  )}
-
-                  <div className={styles.customerInfo}>
-                    <div className={styles.avatar}>
-                      {(sale.customerName || "?").slice(0, 2).toUpperCase()}
-                    </div>
-                    <div>
-                      <div className={styles.customerName}>
-                        {sale.customerName || "Sem nome"}
-                      </div>
-                      <div className={styles.cardDate}>{fmtDate(sale.date)}</div>
-                    </div>
-                  </div>
-
-                  <div className={`${styles.amount} ${sale.isPaid ? styles.amountPaid : styles.amountPending}`}>
-                    {formatCurrency(sale.valueCents)}
-                  </div>
-                </div>
-
-                {sale.items && sale.items.length > 0 && (
-                  <div className={styles.itemsRow}>
-                    {sale.items.map((item, i) => (
-                      <span key={i} className={styles.itemChip}>
-                        {item.name} ×{item.quantity}
+                <button
+                  type="button"
+                  className={styles.groupToggle}
+                  aria-expanded={expanded}
+                  onClick={() => setExpandedKey(expanded ? null : group.key)}
+                >
+                  <span className={styles.customerInfo}>
+                    <span className={styles.avatar}>
+                      {group.customerName.slice(0, 2).toUpperCase()}
+                    </span>
+                    <span>
+                      <span className={styles.customerName}>{group.customerName}</span>
+                      <span className={styles.cardDate}>
+                        {group.openSales.length}{" "}
+                        {group.openSales.length === 1 ? "venda em aberto" : "vendas em aberto"}
+                        {group.earliestDue
+                          ? ` · vence ${formatCivilDate(group.earliestDue)}`
+                          : ""}
                       </span>
-                    ))}
-                  </div>
-                )}
-
-                {sale.description && (
-                  <p className={styles.description}>{sale.description}</p>
-                )}
-
-                <div className={styles.cardFooter}>
-                  {!sale.isPaid ? (
-                    selectionMode ? (
-                      <span className={styles.selectionHint}>
-                        {isSelected ? "✓ Selecionado" : "Clique para selecionar"}
+                    </span>
+                  </span>
+                  <span className={styles.groupRight}>
+                    {group.hasOverdue ? (
+                      <span className={styles.badgeOverdue}>
+                        Atrasado há {group.maxOverdueDays}{" "}
+                        {group.maxOverdueDays === 1 ? "dia" : "dias"}
                       </span>
                     ) : (
-                      <button
-                        className={styles.btnPay}
-                        onClick={() => handleMarkPaid(sale)}
-                        disabled={loading === sale.id}
-                      >
-                        {loading === sale.id ? "Processando…" : "✓ Confirmar recebimento"}
-                      </button>
-                    )
+                      <span className={styles.badgeDue}>
+                        {group.openSales[0] ? dueLabel(group.openSales[0], today) : ""}
+                      </span>
+                    )}
+                    <span className={`${styles.amount} ${styles.amountPending}`}>
+                      {formatCurrency(group.totalRemainingCents)}
+                    </span>
+                  </span>
+                </button>
+
+                {group.lastCharge && (
+                  <p className={styles.chargeInfo}>
+                    Cobrança enviada em {formatChargeMoment(group.lastCharge.sentAt)} (
+                    {group.lastCharge.templateKind === "overdue" ? "atrasado" : "lembrete"})
+                  </p>
+                )}
+
+                <div className={styles.groupActions}>
+                  {phoneDigits ? (
+                    <a
+                      className={styles.btnWhats}
+                      href={buildWhatsAppUrl(phoneDigits, chargeMessage)}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => handleChargeClick(group, phoneDigits)}
+                    >
+                      Cobrar no WhatsApp
+                    </a>
                   ) : (
-                    <span className={styles.paidBadge}>
-                      ✓ Pago em {sale.paidAt ? fmtDate(sale.paidAt) : "—"}
+                    <span className={styles.hint}>
+                      Cadastre o telefone do cliente em Clientes Fiado para cobrar
+                      no WhatsApp.
                     </span>
                   )}
+                  <button
+                    type="button"
+                    className={styles.btnPay}
+                    onClick={() =>
+                      paymentOpen ? setPaymentKey(null) : openPaymentPanel(group)
+                    }
+                  >
+                    Registrar pagamento
+                  </button>
                 </div>
-              </div>
+
+                {paymentOpen && (
+                  <form
+                    className={styles.paymentPanel}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleRegisterPayment(group);
+                    }}
+                  >
+                    <div className={styles.paymentFields}>
+                      <div className={styles.field}>
+                        <label className={styles.label} htmlFor={`pay-amount-${group.key}`}>
+                          Valor recebido (R$)
+                        </label>
+                        <input
+                          id={`pay-amount-${group.key}`}
+                          className={styles.input}
+                          inputMode="decimal"
+                          value={paymentAmount}
+                          onChange={(e) => setPaymentAmount(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className={styles.field}>
+                        <label className={styles.label} htmlFor={`pay-date-${group.key}`}>
+                          Data do recebimento
+                        </label>
+                        <input
+                          id={`pay-date-${group.key}`}
+                          className={styles.input}
+                          type="date"
+                          value={paymentDate}
+                          max={today}
+                          onChange={(e) => setPaymentDate(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className={styles.field}>
+                        <label className={styles.label} htmlFor={`pay-method-${group.key}`}>
+                          Recebido via
+                        </label>
+                        <select
+                          id={`pay-method-${group.key}`}
+                          className={styles.input}
+                          value={paymentMethod}
+                          onChange={(e) =>
+                            setPaymentMethod(e.target.value as ReceiptPaymentMethod)
+                          }
+                        >
+                          {RECEIPT_METHODS.map((method) => (
+                            <option key={method} value={method}>
+                              {PAYMENT_METHOD_LABELS[method]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    {allocationPreview && (
+                      <div className={styles.allocationPreview}>
+                        <strong>Como o pagamento será aplicado (mais antiga primeiro):</strong>
+                        <ul>
+                          {allocationPreview.map((step) => (
+                            <li key={step.transaction.id}>
+                              {saleDescription(step.transaction)} —{" "}
+                              {formatCurrency(step.amountCents)}
+                              {step.remainingAfterCents > 0
+                                ? ` (restam ${formatCurrency(step.remainingAfterCents)})`
+                                : " (quita esta venda)"}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {allocationError && <p className={styles.inlineError}>{allocationError}</p>}
+                    <div className={styles.paymentActions}>
+                      <button
+                        type="submit"
+                        className={styles.btnPay}
+                        disabled={busy === `pay-${group.key}` || !!allocationError}
+                      >
+                        {busy === `pay-${group.key}` ? "Registrando…" : "Confirmar pagamento"}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btnGhost}
+                        onClick={() => setPaymentKey(null)}
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {expanded && (
+                  <div className={styles.expanded}>
+                    <div className={styles.saleList}>
+                      {group.openSales.map((sale) => {
+                        const dueValue = dueEdits[sale.id!] ?? sale.dueDateCivil ?? "";
+                        const dueChanged = dueValue !== (sale.dueDateCivil ?? "");
+                        return (
+                          <div key={sale.id} className={styles.saleRow}>
+                            <div className={styles.saleMain}>
+                              <div className={styles.saleDesc}>{saleDescription(sale)}</div>
+                              <div className={styles.saleMeta}>
+                                Venda em {formatCivilDate(sale.dateCivil)} · total{" "}
+                                {formatCurrency(sale.valueCents)}
+                                {sale.paidAmountCents > 0
+                                  ? ` · já recebeu ${formatCurrency(sale.paidAmountCents)}`
+                                  : ""}
+                              </div>
+                              <span
+                                className={
+                                  isOverdueSale(sale, today)
+                                    ? styles.badgeOverdue
+                                    : styles.badgeDue
+                                }
+                              >
+                                {dueLabel(sale, today)}
+                              </span>
+                            </div>
+                            <div className={styles.saleRight}>
+                              <div className={styles.saleRemaining}>
+                                {formatCurrency(sale.remainingCents)}
+                              </div>
+                              <div className={styles.dueEdit}>
+                                <label
+                                  className={styles.label}
+                                  htmlFor={`due-${sale.id}`}
+                                >
+                                  Vencimento
+                                </label>
+                                <input
+                                  id={`due-${sale.id}`}
+                                  className={styles.input}
+                                  type="date"
+                                  value={dueValue}
+                                  min={sale.dateCivil}
+                                  onChange={(e) =>
+                                    setDueEdits((prev) => ({
+                                      ...prev,
+                                      [sale.id!]: e.target.value,
+                                    }))
+                                  }
+                                />
+                                {dueChanged && (
+                                  <button
+                                    type="button"
+                                    className={styles.btnSecondary}
+                                    disabled={busy === `due-${sale.id}`}
+                                    onClick={() => handleSaveDueDate(sale.id!)}
+                                  >
+                                    Salvar vencimento
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {payments.length > 0 && (
+                      <div className={styles.history}>
+                        <h3 className={styles.historyTitle}>Pagamentos</h3>
+                        {payments.map((payment) => {
+                          const textUrl = receiptTextUrl(payment, group);
+                          return (
+                            <div key={payment.id} className={styles.historyRow}>
+                              <div>
+                                <div className={styles.historyMain}>
+                                  {formatCurrency(payment.amountCents)} ·{" "}
+                                  {formatCivilDate(payment.dateCivil)} ·{" "}
+                                  {PAYMENT_METHOD_LABELS[payment.paymentMethod as PaymentMethod]}
+                                  {payment.status === "reversed" ? " · desfeito" : ""}
+                                </div>
+                                <div className={styles.saleMeta}>
+                                  {payment.allocations
+                                    .map((a) => a.description)
+                                    .join("; ")}
+                                </div>
+                              </div>
+                              {payment.isActive && (
+                                <div className={styles.historyActions}>
+                                  {textUrl && (
+                                    <a
+                                      className={styles.btnGhost}
+                                      href={textUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                    >
+                                      Recibo texto
+                                    </a>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className={styles.btnGhost}
+                                    disabled={busy === `receipt-${payment.id}`}
+                                    onClick={() => handleReceiptImage(payment)}
+                                  >
+                                    Recibo imagem
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={styles.btnGhostDanger}
+                                    disabled={busy === `undo-${payment.id}`}
+                                    onClick={() => handleUndoPayment(payment)}
+                                  >
+                                    Desfazer
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </article>
             );
           })}
         </div>

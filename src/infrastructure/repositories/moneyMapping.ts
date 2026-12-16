@@ -42,7 +42,7 @@ function mapItem(raw: unknown): TransactionItemInput {
     quantity: typeof item.quantity === "number" ? item.quantity : 0,
     unitPriceCents:
       typeof item.unitPriceCents === "number" ? item.unitPriceCents : undefined,
-    unitPrice: typeof item.unitPriceCents === "number" ? item.unitPriceCents : undefined,
+    unitPrice: typeof item.unitPrice === "number" ? item.unitPrice : undefined,
     unitCostCents:
       typeof item.unitCostCents === "number" ? item.unitCostCents : undefined,
     unitCost: typeof item.unitCost === "number" ? item.unitCost : undefined,
@@ -67,8 +67,8 @@ export function productFromFirestore(
       typeof data.lastSalePriceCents === "number"
         ? data.lastSalePriceCents
         : undefined,
-    costPrice: typeof data.costPriceCents === "number" ? data.costPriceCents : undefined,
-    salePrice: typeof data.salePriceCents === "number" ? data.salePriceCents : undefined,
+    costPrice: typeof data.costPrice === "number" ? data.costPrice : undefined,
+    salePrice: typeof data.salePrice === "number" ? data.salePrice : undefined,
     lastSalePrice:
       typeof data.lastSalePrice === "number" ? data.lastSalePrice : undefined,
     supplier: typeof data.supplier === "string" ? data.supplier : null,
@@ -132,6 +132,13 @@ export function transactionFromFirestore(
     customerId: typeof data.customerId === "string" ? data.customerId : undefined,
     isPaid: typeof data.isPaid === "boolean" ? data.isPaid : undefined,
     paidAt: data.paidAt as string | undefined,
+    dueDate: data.dueDate as string | undefined,
+    paidAmountCents:
+      typeof data.paidAmountCents === "number" ? data.paidAmountCents : undefined,
+    lastPaymentAt: data.lastPaymentAt as string | undefined,
+    creditPaymentIds: Array.isArray(data.creditPaymentIds)
+      ? data.creditPaymentIds.filter((id): id is string => typeof id === "string")
+      : undefined,
     markupApplied: data.markupApplied === true,
     markupCents: typeof data.markupCents === "number" ? data.markupCents : undefined,
     markupPercentage:
@@ -167,6 +174,8 @@ export function transactionToFirestore(
     updatedAt: new Date().toISOString(),
     paymentMethod: dto.paymentMethod,
     isPaid: dto.isPaid ?? false,
+    paidAmountCents: dto.paidAmountCents,
+    creditPaymentIds: dto.creditPaymentIds,
     markupApplied: dto.markupApplied ?? false,
     markupCents: dto.markupCents ?? 0,
   };
@@ -177,6 +186,8 @@ export function transactionToFirestore(
   if (dto.customerName !== undefined) payload.customerName = dto.customerName;
   if (dto.customerId !== undefined) payload.customerId = dto.customerId;
   if (dto.paidAt !== undefined) payload.paidAt = dto.paidAt;
+  if (dto.dueDate !== undefined) payload.dueDate = dto.dueDate;
+  if (dto.lastPaymentAt !== undefined) payload.lastPaymentAt = dto.lastPaymentAt;
   if (dto.markupPercentage !== undefined) {
     payload.markupPercentage = dto.markupPercentage;
   }

@@ -18,7 +18,14 @@ export interface ITransactionRepository {
   getAll(): Promise<Transaction[]>;
   update(transaction: Transaction): Promise<void>;
   delete(id: string): Promise<void>;
+  /**
+   * Exclui sem a trava de fiado pago — só para o reset do sistema, que
+   * apaga pagamentos e cobranças junto (com backup e senha antes).
+   */
+  deleteForReset(id: string): Promise<void>;
   markAsPaid(id: string, paymentMethod?: PaymentMethod): Promise<void>;
+  /** Ajusta o vencimento de um fiado (editável por venda). */
+  updateDueDate(id: string, dueDateCivil: string): Promise<void>;
   /** Cria a transação e ajusta estoque/preços na mesma transação do Firestore. */
   createWithStock(
     transaction: Transaction,
