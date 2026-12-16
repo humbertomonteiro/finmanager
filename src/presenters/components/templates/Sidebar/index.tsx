@@ -116,8 +116,8 @@ const Sidebar: React.FC<SidebarProps> = ({
       <div className={styles.footer}>
         <div className={styles.userRow}>
           <div className={styles.userAvatar}>{initials}</div>
-          <div>
-            <div className={styles.userName}>{userLabel}</div>
+          <div className={styles.userInfo}>
+            <div className={styles.userName} title={userLabel}>{userLabel}</div>
             <div className={styles.userRole}>Conta da loja</div>
           </div>
           <button
@@ -127,6 +127,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             title="Sair da conta"
           >
             <FiLogOut />
+            <span>Sair</span>
           </button>
         </div>
       </div>
