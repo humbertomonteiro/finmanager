@@ -1,6 +1,12 @@
 import { initializeApp } from "firebase/app";
 import { connectAuthEmulator, getAuth } from "firebase/auth";
-import { connectFirestoreEmulator, getFirestore } from "firebase/firestore";
+import {
+  connectFirestoreEmulator,
+  initializeFirestore,
+  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -14,11 +20,22 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app);
+
+const useEmulator = import.meta.env.VITE_FIREBASE_USE_EMULATOR === "1";
+
+// Cache persistente (IndexedDB) + listeners: reabrir o app serve os dados
+// do cache e o servidor só envia o que mudou — leituras repetidas não
+// custam leitura de servidor. No emulador usa cache em memória para não
+// servir dado velho entre resets do banco local.
+const db = initializeFirestore(app, {
+  localCache: useEmulator
+    ? memoryLocalCache()
+    : persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+});
 
 // Emuladores locais (desenvolvimento/testes): ative com
 // VITE_FIREBASE_USE_EMULATOR=1 e rode `npm run emulators`.
-if (import.meta.env.VITE_FIREBASE_USE_EMULATOR === "1") {
+if (useEmulator) {
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
   connectFirestoreEmulator(db, "127.0.0.1", 8080);
 }

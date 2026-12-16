@@ -1,4 +1,4 @@
-import { deleteDoc, doc, getDoc, setDoc } from "firebase/firestore";
+import { deleteDoc, doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "../config/firebaseConfig";
 import {
   normalizeShopSettings,
@@ -69,6 +69,33 @@ export class SettingsRepository implements ISettingsRepository {
       console.error("Erro ao buscar configurações:", error);
       throw new Error("Erro ao carregar as configurações.");
     }
+  }
+
+  subscribe(
+    onData: (settings: ShopSettings) => void,
+    onError?: (error: Error) => void
+  ): () => void {
+    const uid = requireUid(this.getUid);
+    return onSnapshot(
+      doc(db, this.collectionName, uid),
+      (snap) => {
+        if (!snap.exists()) {
+          onData(normalizeShopSettings(null, uid));
+          return;
+        }
+        try {
+          assertOwned(snap.data(), uid);
+          onData(shopSettingsFromFirestore(snap.data(), uid));
+        } catch (error) {
+          console.error("Erro ao ouvir configurações:", error);
+          onError?.(new Error("Erro ao carregar as configurações."));
+        }
+      },
+      (error) => {
+        console.error("Erro ao ouvir configurações:", error);
+        onError?.(new Error("Erro ao carregar as configurações."));
+      }
+    );
   }
 
   async save(settings: ShopSettings): Promise<ShopSettings> {

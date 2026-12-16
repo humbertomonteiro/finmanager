@@ -2,11 +2,15 @@ import {
   collection,
   doc,
   getDocs,
+  getDocsFromCache,
+  onSnapshot,
+  orderBy,
   query,
   runTransaction,
   where,
   writeBatch,
   type Firestore,
+  type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import { db } from "../config/firebaseConfig";
 import {
@@ -114,21 +118,70 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
 
   constructor(private readonly getUid: UidProvider) {}
 
+  private ownerQuery(uid: string) {
+    return query(
+      collection(db, this.collectionName),
+      where("userId", "==", uid)
+    );
+  }
+
+  private mapDocs(docs: QueryDocumentSnapshot[]): CreditPayment[] {
+    return docs
+      .map((d) => creditPaymentFromFirestore(d.data(), d.id))
+      .sort((a, b) => (a.dateCivil < b.dateCivil ? 1 : -1));
+  }
+
   async getAll(): Promise<CreditPayment[]> {
     const uid = requireUid(this.getUid);
     try {
-      const q = query(
-        collection(db, this.collectionName),
-        where("userId", "==", uid)
-      );
-      const snap = await getDocs(q);
-      return snap.docs
-        .map((d) => creditPaymentFromFirestore(d.data(), d.id))
-        .sort((a, b) => (a.dateCivil < b.dateCivil ? 1 : -1));
+      const snap = await getDocs(this.ownerQuery(uid));
+      return this.mapDocs(snap.docs);
     } catch (error) {
       console.error("Erro ao buscar pagamentos de fiado:", error);
       throw new Error("Erro ao carregar os pagamentos de fiado.");
     }
+  }
+
+  async getAllFromCache(): Promise<CreditPayment[]> {
+    const uid = requireUid(this.getUid);
+    const snap = await getDocsFromCache(this.ownerQuery(uid));
+    return this.mapDocs(snap.docs);
+  }
+
+  async getByPeriod(
+    startCivil: string,
+    endCivil: string
+  ): Promise<CreditPayment[]> {
+    const uid = requireUid(this.getUid);
+    try {
+      const q = query(
+        collection(db, this.collectionName),
+        where("userId", "==", uid),
+        where("date", ">=", startCivil),
+        where("date", "<=", endCivil),
+        orderBy("date", "desc")
+      );
+      const snap = await getDocs(q);
+      return this.mapDocs(snap.docs);
+    } catch (error) {
+      console.error("Erro ao buscar pagamentos do período:", error);
+      throw new Error("Erro ao carregar os pagamentos de fiado.");
+    }
+  }
+
+  subscribe(
+    onData: (payments: CreditPayment[]) => void,
+    onError?: (error: Error) => void
+  ): () => void {
+    const uid = requireUid(this.getUid);
+    return onSnapshot(
+      this.ownerQuery(uid),
+      (snap) => onData(this.mapDocs(snap.docs)),
+      (error) => {
+        console.error("Erro ao ouvir pagamentos de fiado:", error);
+        onError?.(new Error("Erro ao carregar os pagamentos de fiado."));
+      }
+    );
   }
 
   async registerPayment(
@@ -136,11 +189,13 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
   ): Promise<CreditPayment> {
     const uid = requireUid(this.getUid);
     // Candidatas: fiados em aberto do cliente (a alocação final é
-    // recalculada dentro da transação, com os saldos relidos).
+    // recalculada dentro da transação, com os saldos relidos). A leitura é
+    // escopada aos tipos fiado; o filtro fino continua em memória.
     const txSnap = await getDocs(
       query(
         collection(db, this.transactionsCollection),
-        where("userId", "==", uid)
+        where("userId", "==", uid),
+        where("type", "in", ["credit_sale", "credit_service"])
       )
     );
     const candidates = txSnap.docs

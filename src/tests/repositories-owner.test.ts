@@ -53,6 +53,19 @@ const firestore = vi.hoisted(() => {
     getDocs: async () => ({
       docs: allDocs.map((d) => ({ id: d.id, data: () => d.data })),
     }),
+    getDocsFromCache: async () => ({
+      docs: allDocs.map((d) => ({ id: d.id, data: () => d.data })),
+    }),
+    orderBy: (...args: unknown[]) => ({ orderBy: args }),
+    onSnapshot: (
+      _q: unknown,
+      onData: (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void
+    ) => {
+      onData({
+        docs: allDocs.map((d) => ({ id: d.id, data: () => d.data })),
+      });
+      return () => {};
+    },
     setDoc: async (...args: unknown[]) => {
       calls.setDoc.push(args);
     },
