@@ -80,6 +80,12 @@
   gap: 14px;
 }
 
+.innerForm {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 /* ── Section ── */
 .section {
   background: var(--surface-2);

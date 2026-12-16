@@ -14,6 +14,8 @@ import {
   tryParseMoneyToCents,
 } from "../../../../../domain/money";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { CustomerSearchInput } from "../../customer/CustomerSearchInput";
+import { rankRecentCustomerIds } from "../../../../../domain/services/customerSearch";
 import styles from "./createOrderForm.module.css";
 
 interface ItemRow {
@@ -36,6 +38,8 @@ interface CreateOrderFormProps {
   /** Pedido em edição (undefined = novo pedido ou repetição). */
   editing?: GraphicOrder;
   prefill?: OrderFormPrefill;
+  /** Embutido no painel de novo registro ('+'): sem cabeçalho próprio. */
+  embedded?: boolean;
   onClose: () => void;
   onSaved: (result: { order: GraphicOrder; payment?: OrderPayment }) => void;
 }
@@ -54,20 +58,51 @@ function itemsToRows(items: OrderItem[]): ItemRow[] {
 export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
   editing,
   prefill,
+  embedded = false,
   onClose,
   onSaved,
 }) => {
   const { customers, createCustomer } = useCustomer();
-  const { createOrder, updateOrder } = useOrders();
+  const { orders, createOrder, updateOrder } = useOrders();
   const today = todayCivilDate();
 
   const initial = editing ?? prefill;
-  const [customerId, setCustomerId] = useState(
-    editing?.customerId ?? prefill?.customerId ?? ""
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
+    () => {
+      const id = editing?.customerId ?? prefill?.customerId;
+      return id ? (customers.find((c) => c.id === id) ?? null) : null;
+    }
   );
-  const [showNewCustomer, setShowNewCustomer] = useState(false);
-  const [newCustomerName, setNewCustomerName] = useState("");
-  const [newCustomerPhone, setNewCustomerPhone] = useState("");
+
+  // O cliente em edição/repetição pode chegar depois da primeira renderização
+  // (listener de clientes); sincroniza a seleção inicial quando ele aparece.
+  const initialCustomerId = editing?.customerId ?? prefill?.customerId;
+  React.useEffect(() => {
+    if (initialCustomerId && !selectedCustomer) {
+      const found = customers.find((c) => c.id === initialCustomerId);
+      if (found) setSelectedCustomer(found);
+    }
+  }, [customers, initialCustomerId, selectedCustomer]);
+
+  const recentCustomerIds = useMemo(
+    () =>
+      rankRecentCustomerIds(
+        orders.map((order) => ({
+          customerId: order.customerId,
+          dateKey: order.createdCivil,
+        }))
+      ),
+    [orders]
+  );
+
+  const handleCreateCustomer = async (
+    name: string,
+    phone?: string
+  ): Promise<Customer> => {
+    const customer = new Customer({ name, phone });
+    const id = await createCustomer(customer);
+    return new Customer({ ...customer.toDTO(), id });
+  };
   const [title, setTitle] = useState(initial?.title ?? "");
   const [rows, setRows] = useState<ItemRow[]>(() =>
     itemsToRows(editing?.items ?? prefill?.items ?? [])
@@ -134,17 +169,8 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
     setSaving(true);
     setFeedback(null);
     try {
-      let selectedCustomerId = customerId;
-      let customerName =
-        customers.find((c) => c.id === customerId)?.name ?? "";
-      if (showNewCustomer) {
-        const customer = new Customer({
-          name: newCustomerName.trim(),
-          phone: newCustomerPhone.trim() || undefined,
-        });
-        selectedCustomerId = await createCustomer(customer);
-        customerName = customer.name;
-      }
+      const selectedCustomerId = selectedCustomer?.id ?? "";
+      const customerName = selectedCustomer?.name ?? "";
       if (!selectedCustomerId || !customerName) {
         throw new Error("Escolha o cliente do pedido (ou cadastre um novo).");
       }
@@ -194,70 +220,32 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
 
   return (
     <form className={styles.form} onSubmit={handleSubmit} aria-label={editing ? "Editar pedido" : "Novo pedido"}>
-      <div className={styles.formHeader}>
-        <h2 className={styles.formTitle}>
-          {editing ? "Editar pedido" : prefill ? "Repetir pedido" : "Novo pedido da gráfica"}
-        </h2>
-        <button type="button" className={styles.btnGhost} onClick={onClose}>
-          Fechar
-        </button>
-      </div>
+      {!embedded && (
+        <div className={styles.formHeader}>
+          <h2 className={styles.formTitle}>
+            {editing ? "Editar pedido" : prefill ? "Repetir pedido" : "Novo pedido da gráfica"}
+          </h2>
+          <button type="button" className={styles.btnGhost} onClick={onClose}>
+            Fechar
+          </button>
+        </div>
+      )}
 
       <div className={styles.field}>
-        <label className={styles.label} htmlFor="order-customer">
-          Cliente
-        </label>
-        {!showNewCustomer ? (
-          <div className={styles.customerRow}>
-            <select
-              id="order-customer"
-              className={styles.input}
-              value={customerId}
-              onChange={(e) => setCustomerId(e.target.value)}
-              disabled={!!editing}
-            >
-              <option value="">Escolha o cliente…</option>
-              {customers.map((customer) => (
-                <option key={customer.id} value={customer.id}>
-                  {customer.name}
-                </option>
-              ))}
-            </select>
-            {!editing && (
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                onClick={() => setShowNewCustomer(true)}
-              >
-                Novo cliente
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className={styles.newCustomer}>
-            <input
-              className={styles.input}
-              placeholder="Nome do cliente"
-              aria-label="Nome do novo cliente"
-              value={newCustomerName}
-              onChange={(e) => setNewCustomerName(e.target.value)}
-            />
-            <input
-              className={styles.input}
-              placeholder="WhatsApp (ex.: 85 99999-0001)"
-              aria-label="Telefone do novo cliente"
-              inputMode="tel"
-              value={newCustomerPhone}
-              onChange={(e) => setNewCustomerPhone(e.target.value)}
-            />
-            <button
-              type="button"
-              className={styles.btnGhost}
-              onClick={() => setShowNewCustomer(false)}
-            >
-              Escolher cliente cadastrado
-            </button>
-          </div>
+        <label className={styles.label}>Cliente</label>
+        <CustomerSearchInput
+          customers={customers}
+          selectedCustomer={selectedCustomer}
+          onCustomerSelect={setSelectedCustomer}
+          onCreateCustomer={editing ? undefined : handleCreateCustomer}
+          recentIds={recentCustomerIds}
+          disabled={!!editing}
+          placeholder="Buscar por nome ou telefone..."
+        />
+        {editing && (
+          <p className={styles.hint}>
+            O cliente do pedido não muda na edição.
+          </p>
         )}
       </div>
 
