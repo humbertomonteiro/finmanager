@@ -163,6 +163,8 @@ export function transformTransaction(data, productsById = new Map()) {
     problems: [],
     warnings: [],
     creditValueAdjusted: false,
+    valueAdjusted: false,
+    valueDeltaCents: 0,
     costBackfills: 0,
     missingProducts: [],
   };
@@ -283,6 +285,22 @@ export function transformTransaction(data, productsById = new Map()) {
     valueCents = baseValueCents + markupCents;
     markupApplied = true;
     report.creditValueAdjusted = true;
+  } else if (items.length > 0 && (data.type === "sale" || data.type === "purchase")) {
+    // Com itens, a base vem dos itens (subtotal − desconto): o preço
+    // unitário convertido pode arredondar por unidade (ex.: 0.225 -> 23
+    // centavos) e a soma dos itens pode diferir do total legado por
+    // centavos. O app valida base == itens − desconto na leitura, então
+    // os itens são a fonte da base; a diferença é reportada.
+    baseValueCents = subtotalCents - discountCents;
+    if (baseValueCents < 0) {
+      report.problems.push("desconto maior que o subtotal");
+      return { set: null, remove, report };
+    }
+    valueCents = baseValueCents;
+    if (valueCents !== legacyValueCents) {
+      report.valueAdjusted = true;
+      report.valueDeltaCents = valueCents - legacyValueCents;
+    }
   } else {
     valueCents = legacyValueCents;
     baseValueCents = valueCents;
@@ -391,6 +409,25 @@ export function checkTransaction(data, productsById = new Map()) {
         problems.push("base do fiado difere de subtotal − desconto");
       }
     }
+  }
+
+  // Espelha as validações de leitura do app (Transaction.validate): um
+  // documento que passa aqui não derruba a leitura no app.
+  if (
+    items.length > 0 &&
+    (data.type === "sale" || data.type === "purchase") &&
+    isInt(data.baseValueCents)
+  ) {
+    const subtotal = items.reduce((s, i) => s + (i.quantity ?? 0) * (i.unitPriceCents ?? 0), 0);
+    if ((data.discountCents ?? 0) > subtotal) {
+      problems.push("desconto maior que o subtotal");
+    }
+    if (data.baseValueCents !== subtotal - (data.discountCents ?? 0)) {
+      problems.push("base difere de subtotal − desconto (app rejeita na leitura)");
+    }
+  }
+  if (typeof data.date === "string" && typeof data.paidAt === "string" && data.paidAt < data.date) {
+    problems.push("paidAt anterior à data do lançamento (app rejeita na leitura)");
   }
   return { problems, warnings };
 }

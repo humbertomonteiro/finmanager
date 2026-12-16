@@ -130,6 +130,40 @@ describe("migração para centavos — núcleo", () => {
     expect(result!.report.problems.length).toBeGreaterThan(0);
   });
 
+  it("compra com preço fracionário: base vem dos itens e a diferença é reportada", () => {
+    // 0.225 -> 23 centavos por unidade; 40 unidades somam 920, mas o
+    // total legado era 9.00 (900). A base migrada segue os itens para o
+    // app aceitar a leitura (base == itens − desconto).
+    const result = transformTransaction(
+      {
+        type: "purchase",
+        value: 9.0,
+        items: [{ productId: "p1", name: "Papel", quantity: 40, unitPrice: 0.225 }],
+        date: "2026-11-05T12:00:00.000Z",
+      },
+      productsById
+    );
+    expect(result!.set!.baseValueCents).toBe(920);
+    expect(result!.set!.valueCents).toBe(920);
+    expect(result!.report.valueAdjusted).toBe(true);
+    expect(result!.report.valueDeltaCents).toBe(20);
+    const after = { type: "purchase", ...result!.set };
+    expect(checkTransaction(after, productsById).problems).toEqual([]);
+  });
+
+  it("check reprova base que difere dos itens (o app rejeitaria na leitura)", () => {
+    const bad = {
+      type: "purchase",
+      valueCents: 900,
+      baseValueCents: 900,
+      discountCents: 0,
+      paymentMethod: "nao_informado",
+      items: [{ productId: "p1", name: "Papel", quantity: 40, unitPriceCents: 23, unitCostCents: 23 }],
+      date: "2026-11-05",
+    };
+    expect(checkTransaction(bad, productsById).problems.length).toBeGreaterThan(0);
+  });
+
   it("check aprova o resultado da migração e reprova o formato legado", () => {
     const migratedTx = transformTransaction(
       {

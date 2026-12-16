@@ -101,9 +101,20 @@ export class TransactionRepository implements ITransactionRepository {
         where("userId", "==", uid)
       );
       const querySnapshot = await getDocs(q);
-      return querySnapshot.docs.map((d) =>
-        transactionFromFirestore(d.data(), d.id)
-      );
+      // Um documento inválido não pode derrubar a leitura inteira: ele é
+      // isolado, registrado no console com o id e os demais carregam.
+      const transactions: Transaction[] = [];
+      for (const d of querySnapshot.docs) {
+        try {
+          transactions.push(transactionFromFirestore(d.data(), d.id));
+        } catch (error) {
+          console.error(
+            `Transação ${d.id} ignorada na leitura (dado inválido):`,
+            error
+          );
+        }
+      }
+      return transactions;
     } catch (error) {
       console.error("Erro ao buscar transações:", error);
       throw new Error("Erro ao carregar as transações.");

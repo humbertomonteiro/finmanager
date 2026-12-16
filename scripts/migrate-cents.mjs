@@ -119,6 +119,7 @@ function planMigration({ products, transactions }) {
     transactionsScanned: transactions.length,
     nonExact: [],
     creditAdjustments: [],
+    valueAdjustments: [],
     costBackfills: 0,
     missingProducts: new Set(),
     problems: [],
@@ -150,6 +151,9 @@ function planMigration({ products, transactions }) {
       plan.warnings.push({ collection: "transactions", id: tx.id, warning });
     }
     if (result.report.creditValueAdjusted) plan.creditAdjustments.push(tx.id);
+    if (result.report.valueAdjusted) {
+      plan.valueAdjustments.push({ id: tx.id, deltaCents: result.report.valueDeltaCents });
+    }
     plan.costBackfills += result.report.costBackfills;
     for (const pid of result.report.missingProducts) plan.missingProducts.add(pid);
     if (result.set) plan.transactionUpdates.push({ id: tx.id, ...result });
@@ -165,6 +169,12 @@ function printPlan(plan, mode) {
   console.log(`Snapshots de custo estimados (vendas antigas): ${plan.costBackfills}`);
   console.log(`Fiados com total ajustado (base + 10%): ${plan.creditAdjustments.length}`);
   for (const id of plan.creditAdjustments) console.log(`  - fiado ajustado: transactions/${id}`);
+  if (plan.valueAdjustments.length > 0) {
+    console.log(`Valores ajustados para conferir com os itens (base = itens − desconto): ${plan.valueAdjustments.length}`);
+    for (const va of plan.valueAdjustments) {
+      console.log(`  - transactions/${va.id}: diferenca de ${va.deltaCents} centavos`);
+    }
+  }
   if (plan.nonExact.length > 0) {
     console.log(`Valores que não eram centavos exatos (arredondados half-up): ${plan.nonExact.length}`);
     for (const ne of plan.nonExact) {
