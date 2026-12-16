@@ -68,11 +68,26 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [uid]);
 
+  // Atualização manual rara (ex.: depois de restaurar um backup): lê do
+  // cache local — 0 leituras de servidor — porque os listeners abaixo
+  // mantêm o estado sincronizado. Só vai ao servidor se o cache ainda
+  // não tiver sincronizado nada.
   const fetchTransactions = useCallback(async () => {
     if (!uid) {
       setTransactions([]);
       setCreditPayments([]);
       setFiadoCharges([]);
+      return;
+    }
+    const [cachedTx, cachedPayments, cachedCharges] = await Promise.all([
+      deps.transactionRepository.getAllFromCache(),
+      deps.creditPaymentRepository.getAllFromCache(),
+      deps.fiadoChargeRepository.getAllFromCache(),
+    ]);
+    if (cachedTx.length > 0 || cachedPayments.length > 0 || cachedCharges.length > 0) {
+      setTransactions(cachedTx);
+      setCreditPayments(cachedPayments);
+      setFiadoCharges(cachedCharges);
       return;
     }
     const [result, payments, charges] = await Promise.all([
@@ -91,75 +106,81 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
         transaction,
         priceUpdates
       );
-      await fetchTransactions();
       return transactionId;
     },
-    [deps, fetchTransactions]
+    [deps]
   );
 
   const deleteTransaction = useCallback(
     async (transaction: Transaction) => {
       await deps.deleteTransactionUsecase.execute(transaction);
-      await fetchTransactions();
     },
-    [deps, fetchTransactions]
+    [deps]
   );
 
   const updateTransaction = useCallback(
     async (transaction: Transaction, priceUpdates: ProductPriceUpdate[] = []) => {
       await deps.updateTransactionUsecase.execute(transaction, priceUpdates);
-      await fetchTransactions();
     },
-    [deps, fetchTransactions]
+    [deps]
   );
 
   const markAsPaid = useCallback(
     async (transactionId: string, paymentMethod: PaymentMethod = "pix") => {
       await deps.transactionRepository.markAsPaid(transactionId, paymentMethod);
-      await fetchTransactions();
     },
-    [deps, fetchTransactions]
+    [deps]
   );
 
   const registerFiadoPayment = useCallback(
     async (input: RegisterCreditPaymentInput) => {
       const payment = await deps.creditPaymentRepository.registerPayment(input);
-      await fetchTransactions();
       return payment;
     },
-    [deps, fetchTransactions]
+    [deps]
   );
 
   const undoFiadoPayment = useCallback(
     async (paymentId: string) => {
       const payment = await deps.creditPaymentRepository.undoPayment(paymentId);
-      await fetchTransactions();
       return payment;
     },
-    [deps, fetchTransactions]
+    [deps]
   );
 
   const recordFiadoCharge = useCallback(
     async (charge: FiadoCharge) => {
       await deps.fiadoChargeRepository.record(charge);
-      await fetchTransactions();
     },
-    [deps, fetchTransactions]
+    [deps]
   );
 
   const updateFiadoDueDate = useCallback(
     async (transactionId: string, dueDateCivil: string) => {
       await deps.transactionRepository.updateDueDate(transactionId, dueDateCivil);
-      await fetchTransactions();
     },
-    [deps, fetchTransactions]
+    [deps]
   );
 
+  // Listeners únicos por coleção: o Firestore entrega o cache na hora e
+  // depois só as mudanças — abrir o app e registrar vendas não relê a
+  // coleção inteira do servidor.
   useEffect(() => {
-    fetchTransactions().catch((error) =>
-      console.error("Erro ao carregar transações:", error)
-    );
-  }, [fetchTransactions]);
+    if (!uid) {
+      setTransactions([]);
+      setCreditPayments([]);
+      setFiadoCharges([]);
+      return;
+    }
+    const onError = (error: Error) =>
+      console.error("Erro ao carregar transações:", error);
+    const unsubscribes = [
+      deps.transactionRepository.subscribe(setTransactions, onError),
+      deps.creditPaymentRepository.subscribe(setCreditPayments, onError),
+      deps.fiadoChargeRepository.subscribe(setFiadoCharges, onError),
+    ];
+    return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
+  }, [deps, uid]);
 
   return (
     <TransactionContext.Provider

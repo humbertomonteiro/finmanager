@@ -30,50 +30,62 @@ export const CustomerProvider: React.FC<{ children: React.ReactNode }> = ({
   const uid = user?.uid ?? null;
   const [customers, setCustomers] = useState<Customer[]>([]);
 
-  const customerService = useMemo(
-    () => new CustomerService(new CustomerRepository(() => uid)),
+  const customerRepository = useMemo(
+    () => new CustomerRepository(() => uid),
     [uid]
   );
+  const customerService = useMemo(
+    () => new CustomerService(customerRepository),
+    [customerRepository]
+  );
 
+  // Atualização manual rara: lê do cache local (0 leituras de servidor),
+  // porque o listener abaixo mantém o estado sincronizado.
   const fetchCustomers = useCallback(async () => {
     if (!uid) {
       setCustomers([]);
       return;
     }
+    const cached = await customerRepository.getAllFromCache();
+    if (cached.length > 0) {
+      setCustomers(cached);
+      return;
+    }
     const result = await customerService.getAll();
     setCustomers(result);
-  }, [customerService, uid]);
+  }, [customerRepository, customerService, uid]);
 
   const createCustomer = useCallback(
     async (customer: Customer): Promise<string> => {
       const id = await customerService.save(customer);
-      await fetchCustomers();
       return id;
     },
-    [customerService, fetchCustomers]
+    [customerService]
   );
 
   const updateCustomer = useCallback(
     async (customer: Customer): Promise<void> => {
       await customerService.update(customer);
-      await fetchCustomers();
     },
-    [customerService, fetchCustomers]
+    [customerService]
   );
 
   const deleteCustomer = useCallback(
     async (id: string): Promise<void> => {
       await customerService.delete(id);
-      await fetchCustomers();
     },
-    [customerService, fetchCustomers]
+    [customerService]
   );
 
   useEffect(() => {
-    fetchCustomers().catch((error) =>
+    if (!uid) {
+      setCustomers([]);
+      return;
+    }
+    return customerRepository.subscribe(setCustomers, (error) =>
       console.error("Erro ao carregar clientes:", error)
     );
-  }, [fetchCustomers]);
+  }, [customerRepository, uid]);
 
   return (
     <CustomerContext.Provider

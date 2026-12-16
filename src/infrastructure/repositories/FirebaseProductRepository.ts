@@ -3,6 +3,8 @@ import {
   getDoc,
   collection,
   getDocs,
+  getDocsFromCache,
+  onSnapshot,
   query,
   where,
   setDoc,
@@ -58,19 +60,44 @@ export class ProductRepository implements IProductRepository {
     }
   }
 
+  private ownerQuery(uid: string) {
+    return query(
+      collection(db, this.collectionName),
+      where("userId", "==", uid)
+    );
+  }
+
   async getAll() {
     const uid = requireUid(this.getUid);
     try {
-      const q = query(
-        collection(db, this.collectionName),
-        where("userId", "==", uid)
-      );
-      const querySnapshot = await getDocs(q);
+      const querySnapshot = await getDocs(this.ownerQuery(uid));
       return querySnapshot.docs.map((d) => productFromFirestore(d.data(), d.id));
     } catch (error) {
       console.error("Erro ao buscar produtos:", error);
       throw new Error("Erro ao carregar os produtos.");
     }
+  }
+
+  async getAllFromCache(): Promise<Product[]> {
+    const uid = requireUid(this.getUid);
+    const querySnapshot = await getDocsFromCache(this.ownerQuery(uid));
+    return querySnapshot.docs.map((d) => productFromFirestore(d.data(), d.id));
+  }
+
+  subscribe(
+    onData: (products: Product[]) => void,
+    onError?: (error: Error) => void
+  ): () => void {
+    const uid = requireUid(this.getUid);
+    return onSnapshot(
+      this.ownerQuery(uid),
+      (snap) =>
+        onData(snap.docs.map((d) => productFromFirestore(d.data(), d.id))),
+      (error) => {
+        console.error("Erro ao ouvir produtos:", error);
+        onError?.(new Error("Erro ao carregar os produtos."));
+      }
+    );
   }
 
   async update(product: Product): Promise<void> {

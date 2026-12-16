@@ -59,6 +59,7 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({
     const customerRepository = new CustomerRepository(getUid);
     const categoryRepository = new CategoryRepository(getUid);
     return {
+      productRepository,
       productService: new ProductService(productRepository),
       adjustStockUsecase: new AdjustStockUsecase(
         productRepository,
@@ -76,9 +77,16 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [uid]);
 
+  // Atualização manual rara: lê do cache local (0 leituras de servidor),
+  // porque o listener abaixo mantém o estado sincronizado.
   const fetchProducts = useCallback(async () => {
     if (!uid) {
       setProducts([]);
+      return;
+    }
+    const cached = await deps.productRepository.getAllFromCache();
+    if (cached.length > 0) {
+      setProducts(cached);
       return;
     }
     const result = await deps.productService.getAll();
@@ -88,18 +96,16 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({
   const createProduct = useCallback(
     async (product: Product) => {
       const productId = await deps.productService.save(product);
-      await fetchProducts();
       return productId;
     },
-    [deps, fetchProducts]
+    [deps]
   );
 
   const updateProduct = useCallback(
     async (product: Product) => {
       await deps.productService.update(product);
-      await fetchProducts();
     },
-    [deps, fetchProducts]
+    [deps]
   );
 
   const updateProductPricesOnly = useCallback(
@@ -112,40 +118,40 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({
   const deleteProduct = useCallback(
     async (id: string) => {
       await deps.productService.delete(id);
-      await fetchProducts();
     },
-    [deps, fetchProducts]
+    [deps]
   );
 
   const adjustStock = useCallback(
     async (adjustment: StockAdjustment) => {
       await deps.adjustStockUsecase.execute(adjustment);
-      await fetchProducts();
     },
-    [deps, fetchProducts]
+    [deps]
   );
 
   const adjustStockBatch = useCallback(
     async (adjustments: StockAdjustment[]) => {
       await deps.adjustStockUsecase.executeBatch(adjustments);
-      await fetchProducts();
     },
-    [deps, fetchProducts]
+    [deps]
   );
 
   const resetSystem = useCallback(
     async (resetType: ResetType) => {
       await deps.resetSystemUsecase.execute(resetType);
-      await fetchProducts();
     },
-    [deps, fetchProducts]
+    [deps]
   );
 
   useEffect(() => {
-    fetchProducts().catch((error) =>
+    if (!uid) {
+      setProducts([]);
+      return;
+    }
+    return deps.productRepository.subscribe(setProducts, (error) =>
       console.error("Erro ao carregar produtos:", error)
     );
-  }, [fetchProducts]);
+  }, [deps, uid]);
 
   return (
     <ProductContext.Provider

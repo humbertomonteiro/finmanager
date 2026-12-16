@@ -3,6 +3,9 @@ import {
   getDoc,
   collection,
   getDocs,
+  getDocsFromCache,
+  onSnapshot,
+  orderBy,
   query,
   where,
   setDoc,
@@ -10,6 +13,8 @@ import {
   runTransaction,
   type DocumentReference,
   type Firestore,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
 } from "firebase/firestore";
 import { db } from "../../infrastructure/config/firebaseConfig";
 import type {
@@ -100,32 +105,101 @@ export class TransactionRepository implements ITransactionRepository {
     }
   }
 
+  private ownerQuery(uid: string) {
+    return query(
+      collection(db, this.collectionName),
+      where("userId", "==", uid)
+    );
+  }
+
+  // Um documento inválido não pode derrubar a leitura inteira: ele é
+  // isolado, registrado no console com o id e os demais carregam.
+  private mapDocs(docs: QueryDocumentSnapshot[]): Transaction[] {
+    const transactions: Transaction[] = [];
+    for (const d of docs) {
+      try {
+        transactions.push(transactionFromFirestore(d.data(), d.id));
+      } catch (error) {
+        console.error(
+          `Transação ${d.id} ignorada na leitura (dado inválido):`,
+          error
+        );
+      }
+    }
+    return transactions;
+  }
+
   async getAll() {
     const uid = requireUid(this.getUid);
     try {
-      const q = query(
-        collection(db, this.collectionName),
-        where("userId", "==", uid)
-      );
-      const querySnapshot = await getDocs(q);
-      // Um documento inválido não pode derrubar a leitura inteira: ele é
-      // isolado, registrado no console com o id e os demais carregam.
-      const transactions: Transaction[] = [];
-      for (const d of querySnapshot.docs) {
-        try {
-          transactions.push(transactionFromFirestore(d.data(), d.id));
-        } catch (error) {
-          console.error(
-            `Transação ${d.id} ignorada na leitura (dado inválido):`,
-            error
-          );
-        }
-      }
-      return transactions;
+      const querySnapshot = await getDocs(this.ownerQuery(uid));
+      return this.mapDocs(querySnapshot.docs);
     } catch (error) {
       console.error("Erro ao buscar transações:", error);
       throw new Error("Erro ao carregar as transações.");
     }
+  }
+
+  async getAllFromCache(): Promise<Transaction[]> {
+    const uid = requireUid(this.getUid);
+    const querySnapshot = await getDocsFromCache(this.ownerQuery(uid));
+    return this.mapDocs(querySnapshot.docs);
+  }
+
+  async getByPeriod(
+    startCivil: string,
+    endCivil: string
+  ): Promise<Transaction[]> {
+    const uid = requireUid(this.getUid);
+    try {
+      const q = query(
+        collection(db, this.collectionName),
+        where("userId", "==", uid),
+        where("date", ">=", startCivil),
+        where("date", "<=", endCivil),
+        orderBy("date", "desc")
+      );
+      const querySnapshot = await getDocs(q);
+      return this.mapDocs(querySnapshot.docs);
+    } catch (error) {
+      console.error("Erro ao buscar transações do período:", error);
+      throw new Error("Erro ao carregar as transações.");
+    }
+  }
+
+  async getCreditTransactions(): Promise<Transaction[]> {
+    const uid = requireUid(this.getUid);
+    try {
+      // Só os tipos fiado: o filtro fino (em aberto, cliente) continua em
+      // memória, idêntico ao da varredura completa — mas sem ler as
+      // transações à vista, compras e pagamentos.
+      const q = query(
+        collection(db, this.collectionName),
+        where("userId", "==", uid),
+        where("type", "in", ["credit_sale", "credit_service"])
+      );
+      const querySnapshot = await getDocs(q);
+      return this.mapDocs(querySnapshot.docs);
+    } catch (error) {
+      console.error("Erro ao buscar transações fiado:", error);
+      throw new Error("Erro ao carregar as transações.");
+    }
+  }
+
+  subscribe(
+    onData: (transactions: Transaction[]) => void,
+    onError?: (error: Error) => void
+  ): () => void {
+    const uid = requireUid(this.getUid);
+    const unsubscribe = onSnapshot(
+      this.ownerQuery(uid),
+      (snapshot: QuerySnapshot) => onData(this.mapDocs(snapshot.docs)),
+      (error) => {
+        console.error("Erro ao ouvir transações:", error);
+        onError?.(new Error("Erro ao carregar as transações."));
+      }
+    );
+    return unsubscribe;
   }
 
   async update(transaction: Transaction): Promise<void> {
@@ -158,13 +232,10 @@ export class TransactionRepository implements ITransactionRepository {
     const docRef = doc(db, this.collectionName, id);
     const paymentRef = doc(collection(db, "creditPayments"));
     const today = todayCivilDate();
-    // Saldo do cliente antes da quitação, para o recibo mostrar o restante certo.
-    const allSnap = await getDocs(
-      query(collection(db, this.collectionName), where("userId", "==", uid))
-    );
-    const allTransactions = allSnap.docs.map((d) =>
-      transactionFromFirestore(d.data(), d.id)
-    );
+    // Saldo do cliente antes da quitação, para o recibo mostrar o restante
+    // certo. Só transações fiado entram nessa conta, então a leitura é
+    // escopada aos tipos fiado em vez de varrer a coleção inteira.
+    const allTransactions = await this.getCreditTransactions();
     const target = allTransactions.find((t) => t.id === id);
     const customerOpenTotal = target
       ? allTransactions

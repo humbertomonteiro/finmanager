@@ -2,10 +2,13 @@ import {
   collection,
   doc,
   getDocs,
+  getDocsFromCache,
+  onSnapshot,
   query,
   setDoc,
   where,
   writeBatch,
+  type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import { db } from "../config/firebaseConfig";
 import { FiadoCharge } from "../../domain/entities/FiadoCharge";
@@ -54,19 +57,49 @@ export class FiadoChargeRepository implements IFiadoChargeRepository {
 
   constructor(private readonly getUid: UidProvider) {}
 
+  private ownerQuery(uid: string) {
+    return query(
+      collection(db, this.collectionName),
+      where("userId", "==", uid)
+    );
+  }
+
+  private mapDocs(docs: QueryDocumentSnapshot[]): FiadoCharge[] {
+    return docs
+      .map((d) => fiadoChargeFromFirestore(d.data(), d.id))
+      .sort((a, b) => (a.sentAt < b.sentAt ? 1 : -1));
+  }
+
   async getAll(): Promise<FiadoCharge[]> {
     const uid = requireUid(this.getUid);
     try {
-      const snap = await getDocs(
-        query(collection(db, this.collectionName), where("userId", "==", uid))
-      );
-      return snap.docs
-        .map((d) => fiadoChargeFromFirestore(d.data(), d.id))
-        .sort((a, b) => (a.sentAt < b.sentAt ? 1 : -1));
+      const snap = await getDocs(this.ownerQuery(uid));
+      return this.mapDocs(snap.docs);
     } catch (error) {
       console.error("Erro ao buscar cobranças de fiado:", error);
       throw new Error("Erro ao carregar o histórico de cobranças.");
     }
+  }
+
+  async getAllFromCache(): Promise<FiadoCharge[]> {
+    const uid = requireUid(this.getUid);
+    const snap = await getDocsFromCache(this.ownerQuery(uid));
+    return this.mapDocs(snap.docs);
+  }
+
+  subscribe(
+    onData: (charges: FiadoCharge[]) => void,
+    onError?: (error: Error) => void
+  ): () => void {
+    const uid = requireUid(this.getUid);
+    return onSnapshot(
+      this.ownerQuery(uid),
+      (snap) => onData(this.mapDocs(snap.docs)),
+      (error) => {
+        console.error("Erro ao ouvir cobranças de fiado:", error);
+        onError?.(new Error("Erro ao carregar o histórico de cobranças."));
+      }
+    );
   }
 
   async record(charge: FiadoCharge): Promise<string> {

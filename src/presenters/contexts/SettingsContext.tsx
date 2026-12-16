@@ -57,10 +57,19 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   useEffect(() => {
-    fetchSettings().catch((error) =>
-      console.error("Erro ao carregar configurações:", error)
+    if (!uid) {
+      setSettings(normalizeShopSettings(null));
+      setSettingsLoaded(false);
+      return;
+    }
+    return repository.subscribe(
+      (result) => {
+        setSettings(result);
+        setSettingsLoaded(true);
+      },
+      (error) => console.error("Erro ao carregar configurações:", error)
     );
-  }, [fetchSettings]);
+  }, [repository, uid]);
 
   return (
     <SettingsContext.Provider

@@ -16,6 +16,17 @@ export interface ITransactionRepository {
   save(transaction: Transaction): Promise<string>;
   getById(id: string): Promise<Transaction | null>;
   getAll(): Promise<Transaction[]>;
+  /** Leitura do cache local (0 leituras de servidor); vazia se o cache ainda não sincronizou. */
+  getAllFromCache(): Promise<Transaction[]>;
+  /** Transações do período civil [startCivil, endCivil], mais recentes primeiro. */
+  getByPeriod(startCivil: string, endCivil: string): Promise<Transaction[]>;
+  /** Só transações fiado (credit_sale/credit_service) — base das operações de fiado. */
+  getCreditTransactions(): Promise<Transaction[]>;
+  /** Listener em tempo real: entrega o estado atual e cada mudança; devolve o cancelamento. */
+  subscribe(
+    onData: (transactions: Transaction[]) => void,
+    onError?: (error: Error) => void
+  ): () => void;
   update(transaction: Transaction): Promise<void>;
   delete(id: string): Promise<void>;
   /**

@@ -47,6 +47,12 @@ const fake = vi.hoisted(() => {
     query: (...args: unknown[]) => ({ query: args }),
     getDoc: async (ref: { id: string; path: string }) => snapshot(ref.path, ref.id),
     getDocs: async () => ({ docs: [] }),
+    getDocsFromCache: async () => ({ docs: [] }),
+    orderBy: (...args: unknown[]) => ({ orderBy: args }),
+    onSnapshot: (_q: unknown, onData: (snap: { docs: never[] }) => void) => {
+      onData({ docs: [] });
+      return () => {};
+    },
     setDoc: async (ref: { path: string }, data: Record<string, unknown>) => {
       store.set(ref.path, data);
     },

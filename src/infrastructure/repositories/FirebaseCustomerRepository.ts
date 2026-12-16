@@ -3,6 +3,8 @@ import {
   getDoc,
   collection,
   getDocs,
+  getDocsFromCache,
+  onSnapshot,
   query,
   where,
   setDoc,
@@ -61,19 +63,43 @@ export class CustomerRepository implements ICustomerRepository {
     }
   }
 
+  private ownerQuery(uid: string) {
+    return query(
+      collection(db, this.collectionName),
+      where("userId", "==", uid)
+    );
+  }
+
   async getAll(): Promise<Customer[]> {
     const uid = requireUid(this.getUid);
     try {
-      const q = query(
-        collection(db, this.collectionName),
-        where("userId", "==", uid)
-      );
-      const snap = await getDocs(q);
+      const snap = await getDocs(this.ownerQuery(uid));
       return snap.docs.map((d) => this.mapData(d.data(), d.id));
     } catch (error) {
       console.error("Erro ao buscar clientes:", error);
       throw new Error("Erro ao carregar os clientes.");
     }
+  }
+
+  async getAllFromCache(): Promise<Customer[]> {
+    const uid = requireUid(this.getUid);
+    const snap = await getDocsFromCache(this.ownerQuery(uid));
+    return snap.docs.map((d) => this.mapData(d.data(), d.id));
+  }
+
+  subscribe(
+    onData: (customers: Customer[]) => void,
+    onError?: (error: Error) => void
+  ): () => void {
+    const uid = requireUid(this.getUid);
+    return onSnapshot(
+      this.ownerQuery(uid),
+      (snap) => onData(snap.docs.map((d) => this.mapData(d.data(), d.id))),
+      (error) => {
+        console.error("Erro ao ouvir clientes:", error);
+        onError?.(new Error("Erro ao carregar os clientes."));
+      }
+    );
   }
 
   async update(customer: Customer): Promise<void> {
