@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CreditPayment } from "../domain/entities/CreditPayment";
 import { Transaction } from "../domain/entities/Transaction";
 import { summarizeTransactions } from "../domain/services/FinancialSummary";
 
@@ -147,5 +148,123 @@ describe("resumo financeiro honesto", () => {
     expect(all.productSaleCount).toBe(3);
     // (2400 + 1980 + 1320) / 3 = 1900.
     expect(all.productTicketCents).toBe(1900);
+  });
+});
+
+describe("caixa do fiado com pagamentos parciais", () => {
+  const fiadoSale = () =>
+    new Transaction({
+      id: "f1",
+      type: "credit_sale",
+      valueCents: 10000, // 11000 com acréscimo
+      customerName: "Maria",
+      date: "2026-11-20",
+      paidAmountCents: 4000,
+      lastPaymentAt: "2026-12-10",
+      creditPaymentIds: ["pay1", "pay2"],
+    });
+
+  const payment = (
+    id: string,
+    amountCents: number,
+    date: string,
+    status: "active" | "reversed" = "active"
+  ) =>
+    new CreditPayment({
+      id,
+      customerName: "Maria",
+      amountCents,
+      date,
+      paymentMethod: "pix",
+      allocations: [
+        {
+          transactionId: "f1",
+          amountCents,
+          description: "Venda fiado",
+          remainingAfterCents: 11000 - amountCents,
+        },
+      ],
+      remainingAfterCents: 11000 - amountCents,
+      status,
+    });
+
+  it("cada pagamento entra no caixa na sua data; o restante fica a receber", () => {
+    const txs = [fiadoSale()];
+    const payments = [payment("pay1", 1500, "2026-12-05"), payment("pay2", 2500, "2026-12-10")];
+
+    const december = summarizeTransactions(
+      txs,
+      { startCivil: "2026-12-01", endCivil: "2026-12-31" },
+      payments
+    );
+    expect(december.cashCreditReceivedCents).toBe(4000);
+    expect(december.receivableCents).toBe(7000);
+
+    const november = summarizeTransactions(
+      txs,
+      { startCivil: "2026-11-01", endCivil: "2026-11-30" },
+      payments
+    );
+    expect(november.cashCreditReceivedCents).toBe(0);
+    expect(november.accrualRevenueCents).toBe(11000);
+  });
+
+  it("pagamento desfeito não entra no caixa nem reduz o a receber", () => {
+    // Estado após desfazer pay1: o recebido da venda volta a 2500.
+    const saleAfterUndo = new Transaction({
+      id: "f1",
+      type: "credit_sale",
+      valueCents: 10000,
+      customerName: "Maria",
+      date: "2026-11-20",
+      paidAmountCents: 2500,
+      lastPaymentAt: "2026-12-10",
+      creditPaymentIds: ["pay2"],
+    });
+    const summary = summarizeTransactions(
+      [saleAfterUndo],
+      undefined,
+      [payment("pay1", 1500, "2026-12-05", "reversed"), payment("pay2", 2500, "2026-12-10")]
+    );
+    expect(summary.cashCreditReceivedCents).toBe(2500);
+    expect(summary.receivableCents).toBe(8500);
+  });
+
+  it("fiado legado pago sem registros entra no caixa pela data do recebimento", () => {
+    const legacy = new Transaction({
+      type: "credit_sale",
+      value: 100,
+      customerName: "Maria",
+      date: "2026-11-20",
+      isPaid: true,
+      paidAt: "2026-12-05",
+    });
+    const december = summarizeTransactions(
+      [legacy],
+      { startCivil: "2026-12-01", endCivil: "2026-12-31" },
+      []
+    );
+    expect(december.cashCreditReceivedCents).toBe(11000);
+    expect(december.receivableCents).toBe(0);
+  });
+
+  it("serviço fiado novo: competência separa base e acréscimo; lucro usa a base", () => {
+    const service = new Transaction({
+      type: "credit_service",
+      valueCents: 5000,
+      serviceCostCents: 2000,
+      customerName: "Maria",
+      description: "Canecas personalizadas",
+      date: "2026-12-10",
+      applyCreditMarkup: true,
+    });
+    const summary = summarizeTransactions([service]);
+    expect(summary.serviceAccrualCents).toBe(5000);
+    expect(summary.creditMarkupCents).toBe(500);
+    expect(summary.accrualRevenueCents).toBe(5500);
+    expect(summary.serviceGrossProfitCents).toBe(3000);
+    expect(summary.grossProfitCents).toBe(3500);
+    expect(summary.receivableCents).toBe(5500);
+    expect(summary.cashCreditReceivedCents).toBe(0);
   });
 });

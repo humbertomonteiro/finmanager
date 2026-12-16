@@ -16,10 +16,11 @@ export class CreateTransactionUsecase {
     }
 
     // Acréscimo de fiado: aplicado uma única vez sobre a base
-    // (subtotal − desconto). A entidade já deriva o total dos itens;
+    // (subtotal − desconto), para venda e serviço fiado novos, com o
+    // percentual vigente no lançamento. A entidade já deriva o total;
     // esta chamada é a trava explícita e idempotente.
-    if (transaction.type === "credit_sale") {
-      transaction.applyCreditMarkup(10);
+    if (transaction.isCredit && transaction.markupApplied) {
+      transaction.applyCreditMarkup(transaction.markupPercentage);
     }
 
     if (transaction.affectsStock) {

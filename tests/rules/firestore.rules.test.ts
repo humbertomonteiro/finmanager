@@ -183,4 +183,144 @@ describe("firestore.rules — dono-only", () => {
       })
     );
   });
+
+  it("fiado com vencimento, recebido parcial e percentual é aceito; abusos, não", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const fiadoTx = {
+      type: "credit_sale",
+      valueCents: 11000,
+      baseValueCents: 10000,
+      markupCents: 1000,
+      markupApplied: true,
+      markupPercentage: 10,
+      paidAmountCents: 4000,
+      creditPaymentIds: ["pay1"],
+      dueDate: "2026-12-31",
+      lastPaymentAt: "2026-12-12",
+      paymentMethod: "pix",
+      isPaid: false,
+      userId: "dono-1",
+      date: "2026-12-10",
+      customerName: "Maria Souza",
+    };
+    await assertSucceeds(setDoc(doc(db, "transactions", "tf1"), fiadoTx));
+    await assertFails(
+      setDoc(doc(db, "transactions", "tf2"), { ...fiadoTx, paidAmountCents: -1 })
+    );
+    await assertFails(
+      setDoc(doc(db, "transactions", "tf3"), { ...fiadoTx, markupPercentage: 150 })
+    );
+    await assertFails(
+      setDoc(doc(db, "transactions", "tf4"), { ...fiadoTx, dueDate: 20261231 })
+    );
+    await assertFails(
+      setDoc(doc(db, "transactions", "tf5"), {
+        ...fiadoTx,
+        creditPaymentIds: Array.from({ length: 501 }, (_, i) => `p${i}`),
+      })
+    );
+  });
+
+  it("pagamento de fiado: dono grava e desfaz; outra conta não toca", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const payment = {
+      userId: "dono-1",
+      customerName: "Maria Souza",
+      amountCents: 980,
+      date: "2026-12-15",
+      paymentMethod: "pix",
+      allocations: [
+        {
+          transactionId: "tf1",
+          amountCents: 980,
+          description: "2× Caderno",
+          remainingAfterCents: 1000,
+        },
+      ],
+      remainingAfterCents: 1000,
+      status: "active",
+      createdAt: "2026-12-15T12:00:00.000Z",
+      updatedAt: "2026-12-15T12:00:00.000Z",
+    };
+    await assertSucceeds(setDoc(doc(db, "creditPayments", "pay1"), payment));
+    await assertSucceeds(
+      updateDoc(doc(db, "creditPayments", "pay1"), {
+        status: "reversed",
+        reversedAt: "2026-12-15T13:00:00.000Z",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "creditPayments", "pay2"), { ...payment, amountCents: 0 })
+    );
+    await assertFails(
+      setDoc(doc(db, "creditPayments", "pay3"), { ...payment, allocations: [] })
+    );
+    await assertFails(
+      setDoc(doc(db, "creditPayments", "pay4"), {
+        ...payment,
+        paymentMethod: "fiado",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "creditPayments", "pay5"), { ...payment, status: "pendente" })
+    );
+    const outra = testEnv.authenticatedContext("outra").firestore();
+    await assertFails(getDoc(doc(outra, "creditPayments", "pay1")));
+    await assertFails(deleteDoc(doc(outra, "creditPayments", "pay1")));
+    await assertSucceeds(deleteDoc(doc(db, "creditPayments", "pay1")));
+  });
+
+  it("cobrança de WhatsApp registrada é dono-only e validada", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const charge = {
+      userId: "dono-1",
+      customerName: "Maria Souza",
+      sentAt: "2026-12-15T12:00:00.000Z",
+      templateKind: "gentle",
+      totalCents: 11000,
+      dueDate: "2026-12-31",
+      phone: "5585999990001",
+    };
+    await assertSucceeds(setDoc(doc(db, "fiadoCharges", "ch1"), charge));
+    await assertFails(
+      setDoc(doc(db, "fiadoCharges", "ch2"), { ...charge, templateKind: "ameaca" })
+    );
+    await assertFails(
+      setDoc(doc(db, "fiadoCharges", "ch3"), { ...charge, totalCents: -5 })
+    );
+    const outra = testEnv.authenticatedContext("outra").firestore();
+    await assertFails(getDoc(doc(outra, "fiadoCharges", "ch1")));
+  });
+
+  it("configurações vivem em settings/{uid}: leitura inicial e dono-only", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const settings = {
+      userId: "dono-1",
+      shopName: "Lojinha da Escola",
+      pixKey: "loja@exemplo.com",
+      creditMarkupPercentage: 10,
+      gentleTemplate: "Olá, {nome}!",
+      overdueTemplate: "Olá, {nome}! Venceu.",
+      updatedAt: "2026-12-15T12:00:00.000Z",
+    };
+    // Primeira leitura (documento ainda não existe) não pode dar erro de permissão.
+    await assertSucceeds(getDoc(doc(db, "settings", "dono-1")));
+    await assertSucceeds(setDoc(doc(db, "settings", "dono-1"), settings));
+    await assertSucceeds(getDoc(doc(db, "settings", "dono-1")));
+    await assertFails(
+      setDoc(doc(db, "settings", "dono-1"), {
+        ...settings,
+        creditMarkupPercentage: 101,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "settings", "dono-1"), { ...settings, gentleTemplate: "" })
+    );
+    // ID diferente do uid não grava, mesmo com userId próprio no corpo.
+    await assertFails(setDoc(doc(db, "settings", "outro-id"), settings));
+    const outra = testEnv.authenticatedContext("outra").firestore();
+    await assertFails(getDoc(doc(outra, "settings", "dono-1")));
+    await assertFails(setDoc(doc(outra, "settings", "dono-1"), settings));
+    await assertSucceeds(deleteDoc(doc(db, "settings", "dono-1")));
+  });
 });

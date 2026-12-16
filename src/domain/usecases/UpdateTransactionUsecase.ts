@@ -25,8 +25,8 @@ export class UpdateTransactionUsecase {
     if (!original) throw new Error("Transação não encontrada.");
 
     const merged = mergeTransactionEdit(original, edited);
-    if (merged.type === "credit_sale") {
-      merged.applyCreditMarkup(10);
+    if (merged.isCredit && merged.markupApplied) {
+      merged.applyCreditMarkup(merged.markupPercentage);
     }
 
     if (merged.affectsStock) {

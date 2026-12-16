@@ -37,15 +37,18 @@ interface DashboardContentProps {
 export const DashboardContent: React.FC<DashboardContentProps> = ({
   handleActiveView,
 }) => {
-  const { transactions } = useTransaction();
+  const { transactions, creditPayments } = useTransaction();
   const { products } = useProduct();
   const [period, setPeriod] = useState<Period>("month");
 
   const summary = useMemo(
-    () => summarizeTransactions(transactions, periodBounds(period)),
-    [transactions, period]
+    () => summarizeTransactions(transactions, periodBounds(period), creditPayments),
+    [transactions, period, creditPayments]
   );
-  const allTime = useMemo(() => summarizeTransactions(transactions), [transactions]);
+  const allTime = useMemo(
+    () => summarizeTransactions(transactions, undefined, creditPayments),
+    [transactions, creditPayments]
+  );
 
   // ── KPIs (competência: pela data da venda) ─────────────────────────────
   const kpis = {
@@ -92,13 +95,12 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
   // ── Fiado ─────────────────────────────────────────────────────────────────
   const creditInfo = useMemo(() => {
     const pending = transactions.filter(
-      (t) =>
-        (t.type === "credit_sale" || t.type === "credit_service") && !t.isPaid
+      (t) => t.isCredit && t.remainingCents > 0
     );
-    const totalPending = pending.reduce((s, t) => s + t.valueCents, 0);
+    const totalPending = pending.reduce((s, t) => s + t.remainingCents, 0);
     const byCustomer = pending.reduce<Record<string, number>>((acc, t) => {
       const name = t.customerName || "Sem nome";
-      acc[name] = (acc[name] ?? 0) + t.valueCents;
+      acc[name] = (acc[name] ?? 0) + t.remainingCents;
       return acc;
     }, {});
     const topDebtors = Object.entries(byCustomer)

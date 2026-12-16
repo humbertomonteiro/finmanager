@@ -136,7 +136,7 @@ describe("estoque atômico (runTransaction)", () => {
     expect([...fake.store.keys()].filter((k) => k.startsWith("transactions/"))).toHaveLength(0);
   });
 
-  it("edição ajusta o estoque pelo delta e não reabre fiado pago", async () => {
+  it("edição ajusta o estoque pelo delta e preserva o recebido do fiado", async () => {
     fake.seed("products/p1", productData(10));
     const repo = new TransactionRepository(() => "dono-1");
     const creditId = await repo.createWithStock(
@@ -153,7 +153,8 @@ describe("estoque atômico (runTransaction)", () => {
     expect(fake.store.get("products/p1")?.stock).toBe(8);
     await repo.markAsPaid(creditId, "pix");
 
-    // Edita para 4 unidades: baixa mais 2; continua pago.
+    // Edita para 4 unidades: baixa mais 2. O pagamento registrado (2640)
+    // é preservado; a diferença do novo total fica em aberto.
     await repo.updateWithStock(
       new Transaction({
         id: creditId,
@@ -168,9 +169,15 @@ describe("estoque atômico (runTransaction)", () => {
     );
     expect(fake.store.get("products/p1")?.stock).toBe(6);
     const saved = fake.store.get(`transactions/${creditId}`);
-    expect(saved?.isPaid).toBe(true);
     expect(saved?.valueCents).toBe(5280); // 4800 + 10%
     expect(saved?.markupCents).toBe(480);
+    expect(saved?.paidAmountCents).toBe(2640);
+    expect(saved?.isPaid).toBe(false); // restam 2640 em aberto
+    const payments = [...fake.store.entries()].filter(([k]) =>
+      k.startsWith("creditPayments/")
+    );
+    expect(payments).toHaveLength(1);
+    expect(payments[0][1].amountCents).toBe(2640);
   });
 
   it("exclusão de venda devolve o estoque", async () => {

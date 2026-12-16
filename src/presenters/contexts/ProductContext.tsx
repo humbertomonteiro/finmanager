@@ -11,6 +11,9 @@ import { ProductRepository } from "../../infrastructure/repositories/FirebasePro
 import { TransactionRepository } from "../../infrastructure/repositories/FirebaseTransactionRepository";
 import { CustomerRepository } from "../../infrastructure/repositories/FirebaseCustomerRepository";
 import { CategoryRepository } from "../../infrastructure/repositories/FirebaseCategoryRepository";
+import { CreditPaymentRepository } from "../../infrastructure/repositories/FirebaseCreditPaymentRepository";
+import { FiadoChargeRepository } from "../../infrastructure/repositories/FirebaseFiadoChargeRepository";
+import { SettingsRepository } from "../../infrastructure/repositories/FirebaseSettingsRepository";
 import { Product } from "../../domain/entities/Product";
 import {
   AdjustStockUsecase,
@@ -65,7 +68,10 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({
         productRepository,
         transactionRepository,
         customerRepository,
-        categoryRepository
+        categoryRepository,
+        new CreditPaymentRepository(getUid),
+        new FiadoChargeRepository(getUid),
+        new SettingsRepository(getUid)
       ),
     };
   }, [uid]);
