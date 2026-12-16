@@ -33,6 +33,12 @@ import {
   shopSettingsFromFirestore,
   shopSettingsToFirestore,
 } from "../repositories/FirebaseSettingsRepository";
+import {
+  orderFromFirestore,
+  orderPaymentFromFirestore,
+  orderPaymentToFirestore,
+  orderToFirestore,
+} from "../repositories/FirebaseOrderRepository";
 
 /** Converte Timestamps do Firestore para texto ISO (JSON não guarda Timestamp). */
 function normalizeForBackup(value: unknown): unknown {
@@ -115,6 +121,13 @@ export async function importAccountData(
         } else if (name === "settings") {
           payload = shopSettingsToFirestore(
             shopSettingsFromFirestore(item.data, uid),
+            uid
+          );
+        } else if (name === "orders") {
+          payload = orderToFirestore(orderFromFirestore(item.data, item.id), uid);
+        } else if (name === "orderPayments") {
+          payload = orderPaymentToFirestore(
+            orderPaymentFromFirestore(item.data, item.id),
             uid
           );
         } else {

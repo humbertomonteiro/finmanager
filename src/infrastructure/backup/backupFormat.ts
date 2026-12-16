@@ -6,7 +6,8 @@
 // Versão 2: dinheiro em centavos inteiros. A importação aceita a versão 1
 // (reais com decimais) e converte para centavos ao gravar.
 // Versão 3: fiado/WhatsApp — pagamentos de fiado, cobranças e configurações.
-export const BACKUP_VERSION = 3;
+// Versão 4: pedidos da gráfica — pedidos e pagamentos de pedidos.
+export const BACKUP_VERSION = 4;
 
 export const BACKUP_COLLECTIONS = [
   "products",
@@ -16,6 +17,8 @@ export const BACKUP_COLLECTIONS = [
   "creditPayments",
   "fiadoCharges",
   "settings",
+  "orders",
+  "orderPayments",
 ] as const;
 
 export type BackupCollection = (typeof BACKUP_COLLECTIONS)[number];

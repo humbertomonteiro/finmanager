@@ -25,6 +25,10 @@ export function shopSettingsFromFirestore(
         typeof data.gentleTemplate === "string" ? data.gentleTemplate : undefined,
       overdueTemplate:
         typeof data.overdueTemplate === "string" ? data.overdueTemplate : undefined,
+      orderReadyTemplate:
+        typeof data.orderReadyTemplate === "string"
+          ? data.orderReadyTemplate
+          : undefined,
       updatedAt: parseDateValue(data.updatedAt),
     },
     uid
@@ -42,6 +46,7 @@ export function shopSettingsToFirestore(
     creditMarkupPercentage: settings.creditMarkupPercentage,
     gentleTemplate: settings.gentleTemplate,
     overdueTemplate: settings.overdueTemplate,
+    orderReadyTemplate: settings.orderReadyTemplate,
     updatedAt: new Date().toISOString(),
   };
   assertNoUndefined(payload, "settings");

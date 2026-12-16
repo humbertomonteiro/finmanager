@@ -1,5 +1,7 @@
 import { formatCivilDate } from "../civilDate";
 import type { CreditPayment } from "../entities/CreditPayment";
+import type { GraphicOrder } from "../entities/GraphicOrder";
+import type { OrderPayment } from "../entities/OrderPayment";
 import {
   PAYMENT_METHOD_LABELS,
   type PaymentMethod,
@@ -86,6 +88,31 @@ export function paymentReceiptData(
     })),
     remainingCents: payment.remainingAfterCents,
     remainingLabel: "Saldo restante do fiado",
+  };
+}
+
+export function orderPaymentReceiptData(
+  payment: OrderPayment,
+  order: GraphicOrder,
+  shopName?: string
+): ReceiptData {
+  const lines: ReceiptLine[] =
+    order.items.length > 0
+      ? order.items.map((item) => ({
+          label: `${item.description} × ${item.quantity}`,
+          amountCents: item.unitPriceCents * item.quantity,
+        }))
+      : [{ label: order.title, amountCents: order.totalCents }];
+  return {
+    shopName,
+    title: payment.isDeposit ? "Recibo de sinal" : "Recibo de pagamento",
+    customerName: payment.customerName,
+    amountCents: payment.amountCents,
+    dateCivil: payment.dateCivil,
+    paymentMethod: payment.paymentMethod,
+    lines,
+    remainingCents: payment.remainingAfterCents,
+    remainingLabel: "Saldo restante do pedido",
   };
 }
 

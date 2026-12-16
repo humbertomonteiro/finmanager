@@ -323,4 +323,145 @@ describe("firestore.rules — dono-only", () => {
     await assertFails(setDoc(doc(outra, "settings", "dono-1"), settings));
     await assertSucceeds(deleteDoc(doc(db, "settings", "dono-1")));
   });
+
+  it("pedido da gráfica: dono grava e avança; outra conta não toca", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const order = {
+      userId: "dono-1",
+      customerId: "c1",
+      customerName: "Maria Souza",
+      title: "20 copos personalizados",
+      items: [
+        { description: "Copo personalizado", quantity: 20, unitPriceCents: 1000 },
+      ],
+      totalCents: 20000,
+      costCents: 8000,
+      paidAmountCents: 0,
+      paymentIds: [],
+      deliveryDate: "2026-12-20",
+      status: "novo",
+      createdAt: "2026-12-15T12:00:00.000Z",
+      updatedAt: "2026-12-15T12:00:00.000Z",
+    };
+    await assertSucceeds(setDoc(doc(db, "orders", "ord1"), order));
+    await assertSucceeds(
+      updateDoc(doc(db, "orders", "ord1"), {
+        status: "em_producao",
+        paidAmountCents: 10000,
+        paymentIds: ["opay1"],
+        lastPaymentAt: "2026-12-15",
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(db, "orders", "ord1"), {
+        status: "entregue",
+        paidAmountCents: 20000,
+        paymentIds: ["opay1", "opay2"],
+        deliveredAt: "2026-12-20",
+        lastReadyNoticeAt: "2026-12-19T12:00:00.000Z",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "orders", "ord2"), { ...order, status: "voando" })
+    );
+    await assertFails(
+      setDoc(doc(db, "orders", "ord3"), { ...order, paidAmountCents: 20001 })
+    );
+    await assertFails(
+      setDoc(doc(db, "orders", "ord4"), { ...order, totalCents: 0 })
+    );
+    await assertFails(
+      setDoc(doc(db, "orders", "ord5"), { ...order, deliveryDate: "20/12/2026" })
+    );
+    await assertFails(
+      setDoc(doc(db, "orders", "ord6"), { ...order, items: "não é lista" })
+    );
+    await assertFails(
+      setDoc(doc(db, "orders", "ord7"), {
+        ...order,
+        paymentIds: Array.from({ length: 501 }, (_, i) => `p${i}`),
+      })
+    );
+    const outra = testEnv.authenticatedContext("outra").firestore();
+    await assertFails(getDoc(doc(outra, "orders", "ord1")));
+    await assertFails(setDoc(doc(outra, "orders", "ord8"), order));
+    await assertFails(deleteDoc(doc(outra, "orders", "ord1")));
+    await assertSucceeds(deleteDoc(doc(db, "orders", "ord1")));
+  });
+
+  it("pagamento de pedido: dono grava e desfaz; inválido e alheio, não", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const payment = {
+      userId: "dono-1",
+      orderId: "ord1",
+      customerId: "c1",
+      customerName: "Maria Souza",
+      orderTitle: "20 copos personalizados",
+      amountCents: 10000,
+      date: "2026-12-15",
+      paymentMethod: "pix",
+      remainingAfterCents: 10000,
+      isDeposit: true,
+      status: "active",
+      createdAt: "2026-12-15T12:00:00.000Z",
+      updatedAt: "2026-12-15T12:00:00.000Z",
+    };
+    await assertSucceeds(setDoc(doc(db, "orderPayments", "opay1"), payment));
+    await assertSucceeds(
+      updateDoc(doc(db, "orderPayments", "opay1"), {
+        status: "reversed",
+        reversedAt: "2026-12-15T13:00:00.000Z",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "orderPayments", "opay2"), { ...payment, amountCents: 0 })
+    );
+    await assertFails(
+      setDoc(doc(db, "orderPayments", "opay3"), { ...payment, amountCents: 10.5 })
+    );
+    await assertFails(
+      setDoc(doc(db, "orderPayments", "opay4"), {
+        ...payment,
+        paymentMethod: "cheque",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "orderPayments", "opay5"), { ...payment, status: "pago" })
+    );
+    await assertFails(
+      setDoc(doc(db, "orderPayments", "opay6"), { ...payment, isDeposit: "sim" })
+    );
+    const outra = testEnv.authenticatedContext("outra").firestore();
+    await assertFails(getDoc(doc(outra, "orderPayments", "opay1")));
+    await assertFails(deleteDoc(doc(outra, "orderPayments", "opay1")));
+    await assertSucceeds(deleteDoc(doc(db, "orderPayments", "opay1")));
+  });
+
+  it("mensagem de pedido pronto nas configurações é validada", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const settings = {
+      userId: "dono-1",
+      shopName: "Lojinha da Escola",
+      pixKey: "loja@exemplo.com",
+      creditMarkupPercentage: 10,
+      gentleTemplate: "Olá, {nome}!",
+      overdueTemplate: "Olá, {nome}! Venceu.",
+      orderReadyTemplate:
+        "Olá, {nome}! Seu pedido ({pedido}) está pronto. {saldo} {pix}",
+      updatedAt: "2026-12-15T12:00:00.000Z",
+    };
+    await assertSucceeds(setDoc(doc(db, "settings", "dono-1"), settings));
+    await assertFails(
+      setDoc(doc(db, "settings", "dono-1"), {
+        ...settings,
+        orderReadyTemplate: "x".repeat(2001),
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "settings", "dono-1"), {
+        ...settings,
+        orderReadyTemplate: "",
+      })
+    );
+  });
 });

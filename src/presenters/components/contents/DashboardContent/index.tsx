@@ -1,15 +1,22 @@
 // src/presenters/components/contents/DashboardContent/index.tsx
 import { useMemo, useState } from "react";
 import { useTransaction } from "../../../contexts/TransactionContext";
+import { useOrders } from "../../../contexts/OrderContext";
 import { useProduct } from "../../../contexts/ProductContext";
 import { formatCurrency } from "../../../../utils/formatCurrency";
 import {
   addDaysCivil,
+  formatCivilDate,
   startOfMonthCivil,
   todayCivilDate,
   type CivilPeriod,
 } from "../../../../domain/civilDate";
 import { summarizeTransactions } from "../../../../domain/services/FinancialSummary";
+import {
+  deliveryLabel,
+  ordersDueThisWeek,
+  summarizeOrders,
+} from "../../../../domain/services/orders";
 import { ActiveViewProps } from "../../../pages/Dashboard";
 import styles from "./dashboardContent.module.css";
 
@@ -38,16 +45,25 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
   handleActiveView,
 }) => {
   const { transactions, creditPayments } = useTransaction();
+  const { orders, orderPayments } = useOrders();
   const { products } = useProduct();
   const [period, setPeriod] = useState<Period>("month");
 
   const summary = useMemo(
-    () => summarizeTransactions(transactions, periodBounds(period), creditPayments),
-    [transactions, period, creditPayments]
+    () =>
+      summarizeTransactions(
+        transactions,
+        periodBounds(period),
+        creditPayments,
+        orders,
+        orderPayments
+      ),
+    [transactions, period, creditPayments, orders, orderPayments]
   );
   const allTime = useMemo(
-    () => summarizeTransactions(transactions, undefined, creditPayments),
-    [transactions, creditPayments]
+    () =>
+      summarizeTransactions(transactions, undefined, creditPayments, orders, orderPayments),
+    [transactions, creditPayments, orders, orderPayments]
   );
 
   // ── KPIs (competência: pela data da venda) ─────────────────────────────
@@ -59,7 +75,9 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
     margin: summary.grossMarginPercent,
     cashInflow: summary.cashInflowCents,
     unknownCosts:
-      summary.salesWithoutCostSnapshot + summary.servicesWithoutCost,
+      summary.salesWithoutCostSnapshot +
+      summary.servicesWithoutCost +
+      summary.ordersWithoutCost,
   };
 
   // ── Saldo em Caixa (sempre sobre TODAS as transações, sem filtro) ─────────
@@ -71,6 +89,7 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
     servicos: allTime.cashServicesCents,
     aportes: allTime.capitalContributionsCents,
     fiadosRecebidos: allTime.cashCreditReceivedCents,
+    pedidosRecebidos: allTime.cashOrderReceivedCents,
     compras: transactions
       .filter((t) => t.type === "purchase")
       .reduce((s, t) => s + t.valueCents, 0),
@@ -112,6 +131,15 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
 
   const hasStockAlerts =
     stockInfo.outOfStock.length > 0 || stockInfo.lowStock.length > 0;
+
+  // ── Pedidos da gráfica ────────────────────────────────────────────────────
+  const ordersInfo = useMemo(() => {
+    const today = todayCivilDate();
+    return {
+      summary: summarizeOrders(orders, today),
+      dueThisWeek: ordersDueThisWeek(orders, today),
+    };
+  }, [orders]);
 
   return (
     <div className={styles.container}>
@@ -374,6 +402,73 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
           )}
         </div>
       </section>
+
+      {/* ── Pedidos da gráfica ── */}
+      <section className={styles.section}>
+        <div className={styles.sectionHeader}>
+          <h2 className={styles.sectionTitle}>Pedidos da Gráfica</h2>
+          <button
+            className={styles.sectionLink}
+            onClick={() => handleActiveView("orders")}
+          >
+            Ver todos →
+          </button>
+        </div>
+
+        <div className={styles.creditGrid}>
+          <div className={`${styles.creditSummaryCard} ${ordersInfo.summary.receivableCents > 0 ? styles.creditCardAmber : styles.creditCardOk}`}>
+            <div className={styles.creditSummaryTop}>
+              <div>
+                <div className={styles.creditLabel}>A receber de pedidos</div>
+                <div className={styles.creditValue}>
+                  {formatCurrency(ordersInfo.summary.receivableCents)}
+                </div>
+              </div>
+              <div className={styles.creditBadge}>
+                {ordersInfo.summary.receivableCount}
+              </div>
+            </div>
+            <div className={styles.creditMeta}>
+              {ordersInfo.summary.overdueCount > 0
+                ? `${ordersInfo.summary.overdueCount} ${ordersInfo.summary.overdueCount === 1 ? "pedido atrasado" : "pedidos atrasados"} · `
+                : ""}
+              {ordersInfo.summary.inProductionCount} em produção ·{" "}
+              {ordersInfo.summary.readyCount} prontos ·{" "}
+              {ordersInfo.summary.waitingDepositCount} aguardando sinal
+            </div>
+          </div>
+
+          {ordersInfo.dueThisWeek.length > 0 ? (
+            <div className={styles.debtorsCard}>
+              <div className={styles.debtorsTitle}>Entregas esta semana</div>
+              <div className={styles.debtorsList}>
+                {ordersInfo.dueThisWeek.slice(0, 4).map((order) => (
+                  <div key={order.id} className={styles.debtorRow}>
+                    <div className={styles.debtorAvatar}>
+                      {order.customerName.slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className={styles.debtorName}>
+                      {order.title} · {order.customerName}
+                    </div>
+                    <div className={styles.debtorAmount}>
+                      {deliveryLabel(order)} · {formatCivilDate(order.deliveryDateCivil)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className={styles.creditEmpty}>
+              <span className={styles.allGoodIcon}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              </span>
+              Nenhuma entrega esta semana
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 };
@@ -388,6 +483,7 @@ interface CaixaCardProps {
     servicos: number;
     aportes: number;
     fiadosRecebidos: number;
+    pedidosRecebidos: number;
     compras: number;
     pagamentos: number;
   };
@@ -451,6 +547,7 @@ function CaixaCard({ caixa, creditPending }: CaixaCardProps) {
             <DetailRow label="Vendas recebidas"  value={caixa.vendas}           color="green" />
             <DetailRow label="Serviços recebidos" value={caixa.servicos}         color="green" />
             <DetailRow label="Fiados recebidos"  value={caixa.fiadosRecebidos}  color="green" />
+            <DetailRow label="Pedidos recebidos" value={caixa.pedidosRecebidos} color="green" />
             <DetailRow label="Aportes (capital)" value={caixa.aportes}          color="green" />
           </div>
           <div className={styles.caixaDetailDivider} />

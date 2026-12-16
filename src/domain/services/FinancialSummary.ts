@@ -1,5 +1,7 @@
 import { civilInPeriod, type CivilPeriod } from "../civilDate";
 import type { CreditPayment } from "../entities/CreditPayment";
+import type { GraphicOrder } from "../entities/GraphicOrder";
+import type { OrderPayment } from "../entities/OrderPayment";
 import type { Transaction } from "../entities/Transaction";
 
 /**
@@ -12,6 +14,11 @@ import type { Transaction } from "../entities/Transaction";
  * - Lucro bruto: produtos usam o snapshot de custo gravado na venda;
  *   serviços só entram no lucro quando o custo foi informado
  *   (sem custo informado, o lucro é desconhecido — nunca 100%).
+ * - Pedidos da gráfica: a competência reconhece o total na data da
+ *   entrega; pedido cancelado reconhece o sinal retido na data do
+ *   cancelamento (material/tempo já gasto). O caixa reconhece cada
+ *   pagamento (sinal e saldo) na sua data. Sem custo informado, o
+ *   pedido fica fora do lucro, como os serviços.
  */
 
 export interface FinancialSummary {
@@ -32,6 +39,16 @@ export interface FinancialSummary {
   // A receber (fiado em aberto, sobre todas as transações passadas)
   receivableCents: number;
   receivableCount: number;
+  // Pedidos da gráfica
+  orderAccrualCents: number;
+  orderRetainedCents: number;
+  cashOrderReceivedCents: number;
+  orderReceivableCents: number;
+  orderReceivableCount: number;
+  orderGrossProfitCents: number;
+  ordersWithoutCost: number;
+  orderCount: number;
+  orderTicketCents: number;
   // Lucro
   productGrossProfitCents: number;
   serviceGrossProfitCents: number;
@@ -57,7 +74,9 @@ function isServiceSale(t: Transaction): boolean {
 export function summarizeTransactions(
   transactions: Transaction[],
   period?: CivilPeriod,
-  creditPayments: CreditPayment[] = []
+  creditPayments: CreditPayment[] = [],
+  orders: GraphicOrder[] = [],
+  orderPayments: OrderPayment[] = []
 ): FinancialSummary {
   let productAccrualBaseCents = 0;
   let serviceAccrualCents = 0;
@@ -162,11 +181,63 @@ export function summarizeTransactions(
   const receivable = transactions.filter((t) => t.isCredit && t.remainingCents > 0);
   const receivableCents = receivable.reduce((sum, t) => sum + t.remainingCents, 0);
 
+  // Pedidos da gráfica: competência na entrega (total) ou no
+  // cancelamento (sinal retido); caixa em cada pagamento ativo.
+  let orderAccrualCents = 0;
+  let orderRetainedCents = 0;
+  let orderGrossProfitCents = 0;
+  let ordersWithoutCost = 0;
+  let orderCount = 0;
+  let orderRevenueForTicket = 0;
+  for (const order of orders) {
+    if (order.status === "entregue" && order.deliveredAtCivil) {
+      if (!civilInPeriod(order.deliveredAtCivil, period)) continue;
+      orderCount += 1;
+      orderAccrualCents += order.totalCents;
+      orderRevenueForTicket += order.totalCents;
+      if (order.costCents !== undefined) {
+        orderGrossProfitCents += order.totalCents - order.costCents;
+      } else {
+        ordersWithoutCost += 1;
+      }
+    } else if (order.status === "cancelado" && order.cancelledAtCivil) {
+      if (!civilInPeriod(order.cancelledAtCivil, period)) continue;
+      if (order.paidAmountCents > 0) {
+        orderRetainedCents += order.paidAmountCents;
+        if (order.costCents !== undefined) {
+          orderGrossProfitCents += order.paidAmountCents - order.costCents;
+        } else {
+          ordersWithoutCost += 1;
+        }
+      }
+    }
+  }
+  let cashOrderReceivedCents = 0;
+  for (const payment of orderPayments) {
+    if (!payment.isActive) continue;
+    if (civilInPeriod(payment.dateCivil, period)) {
+      cashOrderReceivedCents += payment.amountCents;
+    }
+  }
+  const openOrders = orders.filter((o) => o.isOpen && o.remainingCents > 0);
+  const orderReceivableCents = openOrders.reduce(
+    (sum, o) => sum + o.remainingCents,
+    0
+  );
+
   const accrualRevenueCents =
-    productAccrualBaseCents + creditMarkupCents + serviceAccrualCents;
-  const cashInflowCents = cashSalesCents + cashServicesCents + cashCreditReceivedCents;
+    productAccrualBaseCents +
+    creditMarkupCents +
+    serviceAccrualCents +
+    orderAccrualCents +
+    orderRetainedCents;
+  const cashInflowCents =
+    cashSalesCents + cashServicesCents + cashCreditReceivedCents + cashOrderReceivedCents;
   const grossProfitCents =
-    productGrossProfitCents + serviceGrossProfitCents + creditMarkupCents;
+    productGrossProfitCents +
+    serviceGrossProfitCents +
+    creditMarkupCents +
+    orderGrossProfitCents;
 
   return {
     accrualRevenueCents,
@@ -183,6 +254,16 @@ export function summarizeTransactions(
     cashBalanceCents: cashInflowCents + capitalContributionsCents - cashOutflowCents,
     receivableCents,
     receivableCount: receivable.length,
+    orderAccrualCents,
+    orderRetainedCents,
+    cashOrderReceivedCents,
+    orderReceivableCents,
+    orderReceivableCount: openOrders.length,
+    orderGrossProfitCents,
+    ordersWithoutCost,
+    orderCount,
+    orderTicketCents:
+      orderCount > 0 ? Math.round(orderRevenueForTicket / orderCount) : 0,
     productGrossProfitCents,
     serviceGrossProfitCents,
     grossProfitCents,

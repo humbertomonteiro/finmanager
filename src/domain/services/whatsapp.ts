@@ -108,3 +108,54 @@ export function buildChargeMessage(input: ChargeMessageInput): string {
 export function buildWhatsAppUrl(phoneDigits: string, message: string): string {
   return `https://wa.me/${phoneDigits}?text=${encodeURIComponent(message)}`;
 }
+
+// ── Pedido pronto (gráfica) ─────────────────────────────────────────────────
+
+export interface OrderReadyMessageVars {
+  nome: string;
+  pedido: string;
+  saldo: string;
+  pix: string;
+}
+
+export function renderOrderReadyTemplate(
+  template: string,
+  vars: OrderReadyMessageVars
+): string {
+  const replaced = template
+    .replaceAll("{nome}", vars.nome)
+    .replaceAll("{pedido}", vars.pedido)
+    .replaceAll("{saldo}", vars.saldo)
+    .replaceAll("{pix}", vars.pix);
+  return replaced
+    .split("\n")
+    .filter((line, index, lines) => line.trim() !== "" || (index > 0 && lines[index - 1].trim() !== ""))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export interface OrderReadyMessageInput {
+  template: string;
+  customerName: string;
+  orderTitle: string;
+  remainingCents: number;
+  pixKey?: string;
+}
+
+/**
+ * Aviso "pedido pronto": com saldo aberto, informa o valor a pagar na
+ * retirada e inclui a chave Pix; quitado, só anuncia que está pronto.
+ */
+export function buildOrderReadyMessage(input: OrderReadyMessageInput): string {
+  const pixKey = input.pixKey?.trim();
+  const hasBalance = input.remainingCents > 0;
+  return renderOrderReadyTemplate(input.template, {
+    nome: firstName(input.customerName),
+    pedido: input.orderTitle,
+    saldo: hasBalance
+      ? `Saldo a pagar na retirada: ${formatMoneyCents(input.remainingCents)}`
+      : "Está tudo pago, é só retirar.",
+    pix: hasBalance && pixKey ? `Chave Pix para pagamento: ${pixKey}` : "",
+  });
+}

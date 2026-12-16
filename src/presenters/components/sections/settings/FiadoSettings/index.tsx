@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import {
   DEFAULT_GENTLE_TEMPLATE,
+  DEFAULT_ORDER_READY_TEMPLATE,
   DEFAULT_OVERDUE_TEMPLATE,
   normalizeShopSettings,
 } from "../../../../../domain/entities/ShopSettings";
@@ -15,6 +16,7 @@ export const FiadoSettings: React.FC = () => {
   const [markupPercent, setMarkupPercent] = useState("10");
   const [gentleTemplate, setGentleTemplate] = useState(DEFAULT_GENTLE_TEMPLATE);
   const [overdueTemplate, setOverdueTemplate] = useState(DEFAULT_OVERDUE_TEMPLATE);
+  const [orderReadyTemplate, setOrderReadyTemplate] = useState(DEFAULT_ORDER_READY_TEMPLATE);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
 
@@ -25,6 +27,7 @@ export const FiadoSettings: React.FC = () => {
     setMarkupPercent(String(settings.creditMarkupPercentage).replace(".", ","));
     setGentleTemplate(settings.gentleTemplate);
     setOverdueTemplate(settings.overdueTemplate);
+    setOrderReadyTemplate(settings.orderReadyTemplate);
   }, [settings, settingsLoaded]);
 
   const handleSave = async (event: React.FormEvent) => {
@@ -43,6 +46,7 @@ export const FiadoSettings: React.FC = () => {
           creditMarkupPercentage: percent,
           gentleTemplate,
           overdueTemplate,
+          orderReadyTemplate,
         })
       );
       setFeedback({ message: "Configurações do fiado salvas.", ok: true });
@@ -140,6 +144,24 @@ export const FiadoSettings: React.FC = () => {
           {"{itens}"} (compras em aberto), {"{total}"}, {"{vencimento}"} e{" "}
           {"{pix}"} (linha com a chave Pix).
         </p>
+        <div className={styles.field}>
+          <label className={styles.label} htmlFor="order-ready-template">
+            Mensagem de pedido pronto (gráfica)
+          </label>
+          <textarea
+            id="order-ready-template"
+            className={styles.textarea}
+            value={orderReadyTemplate}
+            onChange={(e) => setOrderReadyTemplate(e.target.value)}
+            rows={5}
+            maxLength={2000}
+          />
+        </div>
+        <p className={styles.hint}>
+          Marcadores do pedido pronto: {"{nome}"}, {"{pedido}"} (descrição do
+          pedido), {"{saldo}"} (valor a pagar na retirada, ou o aviso de que
+          está tudo pago) e {"{pix}"} (chave Pix, só quando há saldo).
+        </p>
         <div className={styles.actions}>
           <button type="submit" className={styles.btnPrimary} disabled={saving}>
             {saving ? "Salvando…" : "Salvar configurações"}
@@ -151,6 +173,7 @@ export const FiadoSettings: React.FC = () => {
             onClick={() => {
               setGentleTemplate(DEFAULT_GENTLE_TEMPLATE);
               setOverdueTemplate(DEFAULT_OVERDUE_TEMPLATE);
+              setOrderReadyTemplate(DEFAULT_ORDER_READY_TEMPLATE);
             }}
           >
             Restaurar mensagens padrão
