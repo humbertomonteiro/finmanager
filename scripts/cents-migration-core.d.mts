@@ -21,6 +21,8 @@ export interface TransactionTransformReport {
   problems: string[];
   warnings: string[];
   creditValueAdjusted: boolean;
+  valueAdjusted: boolean;
+  valueDeltaCents: number;
   costBackfills: number;
   missingProducts: string[];
 }
