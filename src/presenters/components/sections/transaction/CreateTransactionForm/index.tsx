@@ -31,6 +31,8 @@ import { useOrders } from "../../../../contexts/OrderContext";
 import { CreateOrderForm } from "../../order/CreateOrderForm";
 import { rankRecentCustomerIds } from "../../../../../domain/services/customerSearch";
 import { useSettings } from "../../../../contexts/SettingsContext";
+import { useClosing } from "../../../../contexts/ClosingContext";
+import { CorrectionReasonField } from "../../closing/CorrectionReason";
 import { Customer } from "../../../../../domain/entities/Customer";
 import { GrTransaction } from "react-icons/gr";
 import { IoClose } from "react-icons/io5";
@@ -47,6 +49,10 @@ interface Props {
   transaction?: Transaction;
   handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
   onClose?: () => void;
+  /** Data pré-selecionada (correção lançada a partir de um fechamento). */
+  presetDate?: string;
+  /** Motivo da correção já informado no fechamento. */
+  correctionReason?: string;
 }
 
 const RECEIPT_METHODS: PaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
@@ -115,6 +121,8 @@ export const CreateTransactionForm: React.FC<Props> = ({
   transaction,
   handleActiveView,
   onClose,
+  presetDate,
+  correctionReason,
 }) => {
   const { transactions, createTransaction, updateTransaction } =
     useTransaction();
@@ -122,14 +130,20 @@ export const CreateTransactionForm: React.FC<Props> = ({
   const { customers, createCustomer } = useCustomer();
   const { orders } = useOrders();
   const { settings } = useSettings();
+  const { isLocked, lockingClosing, fetchClosings } = useClosing();
 
   const [type, setType] = useState<RegisterType>("sale");
   const [description, setDescription] = useState("");
   const [value, setValue] = useState("");
   const [discount, setDiscount] = useState("");
   const [serviceCost, setServiceCost] = useState("");
-  const [dateCivil, setDateCivil] = useState(todayCivilDate());
-  const [dueDateCivil, setDueDateCivil] = useState(endOfMonthCivil(todayCivilDate()));
+  const [dateCivil, setDateCivil] = useState(presetDate ?? todayCivilDate());
+  const [dueDateCivil, setDueDateCivil] = useState(
+    endOfMonthCivil(presetDate ?? todayCivilDate())
+  );
+  const [correctionReasonInput, setCorrectionReasonInput] = useState(
+    correctionReason ?? ""
+  );
   const [dueTouched, setDueTouched] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("pix");
   const [items, setItems] = useState<TransactionItem[]>([]);
@@ -197,6 +211,17 @@ export const CreateTransactionForm: React.FC<Props> = ({
       ? transaction!.markupPercentage
       : settings.creditMarkupPercentage;
   const markupPercentLabel = String(markupPercent).replace(".", ",");
+
+  // Trava do dia fechado: vale a data do lançamento e, na edição, a
+  // data original também.
+  const lockedDates = [
+    ...(dateCivil ? [dateCivil] : []),
+    ...(isEditing ? [transaction!.dateCivil] : []),
+  ].filter((date) => isLocked(date));
+  const formLocked = lockedDates.length > 0;
+  const locking = formLocked
+    ? lockingClosing(lockedDates.sort()[0])
+    : undefined;
 
   useEffect(() => {
     if (transaction) {
@@ -437,6 +462,15 @@ export const CreateTransactionForm: React.FC<Props> = ({
         throw new Error("Selecione ou cadastre um cliente para venda fiado.");
       }
 
+      if (formLocked && correctionReasonInput.trim().length < 3) {
+        throw new Error(
+          "Este lançamento é de um dia fechado: escreva o motivo da correção para salvar."
+        );
+      }
+      const correction = formLocked
+        ? { reason: correctionReasonInput.trim() }
+        : undefined;
+
       const priceUpdateList: ProductPriceUpdate[] = [];
       if (type === "purchase") {
         for (const [productId, prices] of Object.entries(priceUpdates)) {
@@ -489,12 +523,13 @@ export const CreateTransactionForm: React.FC<Props> = ({
       });
 
       if (isEditing) {
-        await updateTransaction(tx, priceUpdateList);
+        await updateTransaction(tx, priceUpdateList, correction);
       } else {
-        await createTransaction(tx, priceUpdateList);
+        await createTransaction(tx, priceUpdateList, correction);
       }
 
       await fetchProducts();
+      if (correction) await fetchClosings();
       if (onClose) onClose();
       else handleActiveView("dashboard");
     } catch (err) {
@@ -833,6 +868,15 @@ export const CreateTransactionForm: React.FC<Props> = ({
                 : `Este fiado já recebeu ${formatCurrency(transaction!.paidAmountCents)}; editar mantém o valor recebido e o saldo se ajusta.`}
             </p>
           )}
+          {formLocked && (
+            <CorrectionReasonField
+              lockedDateCivil={lockedDates.sort()[0]}
+              closingDateCivil={locking?.dateCivil}
+              value={correctionReasonInput}
+              onChange={setCorrectionReasonInput}
+              id="transaction-correction-reason"
+            />
+          )}
         </div>
 
         {/* Discount + description */}
@@ -944,6 +988,8 @@ export const CreateTransactionForm: React.FC<Props> = ({
           >
             {loading
               ? "Processando…"
+              : formLocked
+              ? "Salvar correção"
               : isEditing
               ? "Atualizar Transação"
               : "Criar Transação"}

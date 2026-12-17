@@ -8,6 +8,11 @@ import {
 import { formatCivilDate } from "../../../../../domain/civilDate";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { useTransaction } from "../../../../contexts/TransactionContext";
+import { useClosing } from "../../../../contexts/ClosingContext";
+import {
+  CorrectionReasonModal,
+  type CorrectionModalRequest,
+} from "../../closing/CorrectionReason";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { useSettings } from "../../../../contexts/SettingsContext";
 import {
@@ -46,15 +51,31 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
   onClose,
 }) => {
   const { deleteTransaction } = useTransaction();
+  const { isLocked, fetchClosings } = useClosing();
   const { customers } = useCustomer();
   const { settings } = useSettings();
   const [loading, setLoading] = useState(false);
   const [receiptBusy, setReceiptBusy] = useState(false);
+  const [correctionModal, setCorrectionModal] =
+    useState<CorrectionModalRequest | null>(null);
   const cfg = getTypeConfig(transaction.type);
 
   const fmtDate = (civil?: string) => formatCivilDate(civil);
 
   const handleDelete = async () => {
+    if (isLocked(transaction.dateCivil)) {
+      setCorrectionModal({
+        title: "Excluir lançamento de dia fechado",
+        description: `O dia ${formatCivilDate(transaction.dateCivil)} está fechado. Excluir esta transação é uma correção: ela fica registrada no fechamento e os totais são recalculados.`,
+        confirmLabel: "Excluir com correção",
+        onConfirm: async (reason) => {
+          await deleteTransaction(transaction, { reason });
+          await fetchClosings();
+          onClose();
+        },
+      });
+      return;
+    }
     if (
       !confirm(
         "Tem certeza que deseja excluir esta transação? Esta ação não pode ser desfeita."
@@ -317,6 +338,12 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
           </button>
         </div>
       </div>
+      {correctionModal && (
+        <CorrectionReasonModal
+          request={correctionModal}
+          onClose={() => setCorrectionModal(null)}
+        />
+      )}
     </div>
   );
 };

@@ -15,6 +15,8 @@ import { CreditPaymentRepository } from "../../infrastructure/repositories/Fireb
 import { FiadoChargeRepository } from "../../infrastructure/repositories/FirebaseFiadoChargeRepository";
 import { SettingsRepository } from "../../infrastructure/repositories/FirebaseSettingsRepository";
 import { OrderRepository } from "../../infrastructure/repositories/FirebaseOrderRepository";
+import { CashClosingRepository } from "../../infrastructure/repositories/FirebaseCashClosingRepository";
+import type { CorrectionInput } from "../../domain/services/cashClosing";
 import { Product } from "../../domain/entities/Product";
 import {
   AdjustStockUsecase,
@@ -37,8 +39,14 @@ type ProductContextType = {
     salePriceCents: number
   ) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
-  adjustStock: (adjustment: StockAdjustment) => Promise<void>;
-  adjustStockBatch: (adjustments: StockAdjustment[]) => Promise<void>;
+  adjustStock: (
+    adjustment: StockAdjustment,
+    correction?: CorrectionInput
+  ) => Promise<void>;
+  adjustStockBatch: (
+    adjustments: StockAdjustment[],
+    correction?: CorrectionInput
+  ) => Promise<void>;
   resetSystem: (resetType: ResetType) => Promise<void>;
 };
 
@@ -74,7 +82,8 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({
         new CreditPaymentRepository(getUid),
         new FiadoChargeRepository(getUid),
         new SettingsRepository(getUid),
-        new OrderRepository(getUid)
+        new OrderRepository(getUid),
+        new CashClosingRepository(getUid)
       ),
     };
   }, [uid]);
@@ -125,15 +134,15 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const adjustStock = useCallback(
-    async (adjustment: StockAdjustment) => {
-      await deps.adjustStockUsecase.execute(adjustment);
+    async (adjustment: StockAdjustment, correction?: CorrectionInput) => {
+      await deps.adjustStockUsecase.execute(adjustment, correction);
     },
     [deps]
   );
 
   const adjustStockBatch = useCallback(
-    async (adjustments: StockAdjustment[]) => {
-      await deps.adjustStockUsecase.executeBatch(adjustments);
+    async (adjustments: StockAdjustment[], correction?: CorrectionInput) => {
+      await deps.adjustStockUsecase.executeBatch(adjustments, correction);
     },
     [deps]
   );

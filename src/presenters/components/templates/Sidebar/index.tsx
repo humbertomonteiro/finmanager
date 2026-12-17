@@ -4,6 +4,9 @@ import styles from "./sidebar.module.css";
 import { IoClose } from "react-icons/io5";
 import { useTransaction } from "../../../contexts/TransactionContext";
 import { useOrders } from "../../../contexts/OrderContext";
+import { useClosing } from "../../../contexts/ClosingContext";
+import { unclosedEntryDates } from "../../../../domain/services/cashClosing";
+import { todayCivilDate } from "../../../../domain/civilDate";
 import { deliveryUrgency } from "../../../../domain/services/orders";
 import { useAuth } from "../../../contexts/AuthContext";
 import { FiLogOut } from "react-icons/fi";
@@ -31,8 +34,9 @@ const Sidebar: React.FC<SidebarProps> = ({
   items,
   activeView,
 }) => {
-  const { transactions } = useTransaction();
-  const { orders } = useOrders();
+  const { transactions, creditPayments } = useTransaction();
+  const { orders, orderPayments } = useOrders();
+  const { closings } = useClosing();
   const { user, logout } = useAuth();
   const userLabel = user?.email ?? "Conta da loja";
   const initials = (user?.email ?? "FM").slice(0, 2).toUpperCase();
@@ -43,6 +47,11 @@ const Sidebar: React.FC<SidebarProps> = ({
     const urgency = deliveryUrgency(order);
     return urgency === "overdue" || urgency === "today";
   }).length;
+  const unclosedDays = unclosedEntryDates(
+    { transactions, creditPayments, orderPayments },
+    closings,
+    todayCivilDate()
+  ).length;
 
   // Group items
   const groups = items.reduce<Record<string, SidebarItem[]>>((acc, item) => {
@@ -100,9 +109,13 @@ const Sidebar: React.FC<SidebarProps> = ({
                   ? urgentOrders > 0
                     ? urgentOrders
                     : null
-                  : pendingCredit > 0
-                    ? pendingCredit
-                    : null;
+                  : item.id === "cash-closing"
+                    ? unclosedDays > 0
+                      ? unclosedDays
+                      : null
+                    : pendingCredit > 0
+                      ? pendingCredit
+                      : null;
 
               return (
                 <button

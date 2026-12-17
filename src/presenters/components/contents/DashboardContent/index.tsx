@@ -3,6 +3,12 @@ import { useMemo, useState } from "react";
 import { useTransaction } from "../../../contexts/TransactionContext";
 import { useOrders } from "../../../contexts/OrderContext";
 import { useProduct } from "../../../contexts/ProductContext";
+import { useClosing } from "../../../contexts/ClosingContext";
+import {
+  computeDaySummary,
+  differenceLabel,
+  unclosedEntryDates,
+} from "../../../../domain/services/cashClosing";
 import { formatCurrency } from "../../../../utils/formatCurrency";
 import {
   addDaysCivil,
@@ -47,7 +53,20 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
   const { transactions, creditPayments } = useTransaction();
   const { orders, orderPayments } = useOrders();
   const { products } = useProduct();
+  const { closings, closingForDate } = useClosing();
   const [period, setPeriod] = useState<Period>("month");
+
+  // ── Fechamento de caixa ────────────────────────────────────────────────
+  const cashToday = useMemo(() => {
+    const today = todayCivilDate();
+    const entries = { transactions, creditPayments, orderPayments };
+    return {
+      today,
+      summary: computeDaySummary(today, entries),
+      closing: closingForDate(today),
+      unclosed: unclosedEntryDates(entries, closings, today),
+    };
+  }, [transactions, creditPayments, orderPayments, closings, closingForDate]);
 
   const summary = useMemo(
     () =>
@@ -166,6 +185,75 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
 
       {/* ── Saldo em Caixa ── */}
       <CaixaCard caixa={caixa} creditPending={creditInfo.totalPending} />
+
+      {/* ── Caixa de hoje / fechamento ── */}
+      <section className={styles.section}>
+        <h2 className={styles.sectionTitle}>Caixa de hoje</h2>
+        <div
+          style={{
+            border: "1px solid var(--border)",
+            background: "var(--surface-1)",
+            borderRadius: "var(--r-lg)",
+            padding: 16,
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+          }}
+        >
+          {cashToday.closing ? (
+            <p style={{ margin: 0, fontSize: 15, color: "var(--text-2)" }}>
+              Hoje já está fechado: esperado{" "}
+              {formatCurrency(cashToday.closing.totals.expectedCashCents)},
+              contado {formatCurrency(cashToday.closing.countedCashCents)} —{" "}
+              <strong>{differenceLabel(cashToday.closing.differenceCents)}</strong>.
+              {cashToday.closing.corrected ? " (com correções registradas)" : ""}
+            </p>
+          ) : (
+            <p style={{ margin: 0, fontSize: 15, color: "var(--text-2)" }}>
+              Entradas de hoje: {formatCurrency(cashToday.summary.totalInflowCents)} ·
+              saídas: {formatCurrency(cashToday.summary.totalOutflowCents)} ·
+              dinheiro esperado na gaveta:{" "}
+              <strong>{formatCurrency(cashToday.summary.expectedCashCents)}</strong>.
+            </p>
+          )}
+          {cashToday.unclosed.length > 0 && (
+            <p
+              style={{
+                margin: 0,
+                fontSize: 14,
+                color: "var(--amber)",
+                background: "var(--amber-subtle)",
+                border: "1px solid var(--amber-border)",
+                borderRadius: "var(--r-md)",
+                padding: "10px 12px",
+              }}
+            >
+              {cashToday.unclosed.length === 1
+                ? `O dia ${formatCivilDate(cashToday.unclosed[0])} ainda não foi fechado.`
+                : `Há ${cashToday.unclosed.length} dias recentes sem fechamento (o mais antigo é ${formatCivilDate(cashToday.unclosed[0])}).`}
+            </p>
+          )}
+          <div>
+            <button
+              type="button"
+              onClick={() => handleActiveView("cash-closing")}
+              style={{
+                minHeight: 48,
+                padding: "0 20px",
+                border: "none",
+                borderRadius: "var(--r-md)",
+                background: "var(--accent)",
+                color: "#fff",
+                fontSize: 15,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              {cashToday.closing ? "Ver fechamentos" : "Fechar o dia"}
+            </button>
+          </div>
+        </div>
+      </section>
 
       {/* ── KPI Cards ── */}
       <section className={styles.section}>

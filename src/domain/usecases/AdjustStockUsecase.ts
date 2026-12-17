@@ -5,6 +5,7 @@ import type {
   StockAdjustmentWrite,
 } from "../interfaces/TransactionRepositoryInterface";
 import { Transaction } from "../entities/Transaction";
+import type { CorrectionInput } from "../services/cashClosing";
 
 export interface StockAdjustment {
   productId: string;
@@ -18,12 +19,18 @@ export class AdjustStockUsecase {
     private readonly transactionRepository: ITransactionRepository
   ) {}
 
-  async execute(adjustment: StockAdjustment): Promise<void> {
-    await this.executeBatch([adjustment]);
+  async execute(
+    adjustment: StockAdjustment,
+    correction?: CorrectionInput
+  ): Promise<void> {
+    await this.executeBatch([adjustment], correction);
   }
 
   /** Ajustes em lote: todos os produtos e registros numa transação só. */
-  async executeBatch(adjustments: StockAdjustment[]): Promise<void> {
+  async executeBatch(
+    adjustments: StockAdjustment[],
+    correction?: CorrectionInput
+  ): Promise<void> {
     const writes: StockAdjustmentWrite[] = [];
     for (const adjustment of adjustments) {
       if (!Number.isSafeInteger(adjustment.newStock) || adjustment.newStock < 0) {
@@ -56,6 +63,6 @@ export class AdjustStockUsecase {
         }),
       });
     }
-    await this.transactionRepository.saveStockAdjustments(writes);
+    await this.transactionRepository.saveStockAdjustments(writes, correction);
   }
 }

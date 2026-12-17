@@ -58,6 +58,19 @@ vi.mock("../presenters/contexts/SettingsContext", () => ({
   }),
 }));
 
+vi.mock("../presenters/contexts/ClosingContext", () => ({
+  useClosing: () => ({
+    closings: [],
+    lockedThrough: null,
+    fetchClosings: vi.fn(async () => {}),
+    closeDay: vi.fn(async () => {}),
+    correctCountedCash: vi.fn(async () => {}),
+    isLocked: () => false,
+    lockingClosing: () => undefined,
+    closingForDate: () => undefined,
+  }),
+}));
+
 import { CreateTransactionForm } from "../presenters/components/sections/transaction/CreateTransactionForm";
 
 describe("botão '+' → Pedido", () => {

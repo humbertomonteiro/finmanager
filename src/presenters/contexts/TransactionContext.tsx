@@ -18,6 +18,7 @@ import { UpdateTransactionUsecase } from "../../domain/usecases/UpdateTransactio
 import { DeleteTransactionUsecase } from "../../domain/usecases/DeleteTransactionUsecase";
 import type { ProductPriceUpdate } from "../../domain/interfaces/TransactionRepositoryInterface";
 import { Transaction, type PaymentMethod } from "../../domain/entities/Transaction";
+import type { CorrectionInput } from "../../domain/services/cashClosing";
 import { useAuth } from "./AuthContext";
 
 type TransactionContextType = {
@@ -27,18 +28,34 @@ type TransactionContextType = {
   fetchTransactions: () => Promise<void>;
   createTransaction: (
     transaction: Transaction,
-    priceUpdates?: ProductPriceUpdate[]
+    priceUpdates?: ProductPriceUpdate[],
+    correction?: CorrectionInput
   ) => Promise<string>;
-  deleteTransaction: (transaction: Transaction) => Promise<void>;
+  deleteTransaction: (
+    transaction: Transaction,
+    correction?: CorrectionInput
+  ) => Promise<void>;
   updateTransaction: (
     transaction: Transaction,
-    priceUpdates?: ProductPriceUpdate[]
+    priceUpdates?: ProductPriceUpdate[],
+    correction?: CorrectionInput
   ) => Promise<void>;
-  markAsPaid: (transactionId: string, paymentMethod?: PaymentMethod) => Promise<void>;
+  markAsPaid: (
+    transactionId: string,
+    paymentMethod?: PaymentMethod,
+    correction?: CorrectionInput
+  ) => Promise<void>;
   registerFiadoPayment: (input: RegisterCreditPaymentInput) => Promise<CreditPayment>;
-  undoFiadoPayment: (paymentId: string) => Promise<CreditPayment>;
+  undoFiadoPayment: (
+    paymentId: string,
+    correction?: CorrectionInput
+  ) => Promise<CreditPayment>;
   recordFiadoCharge: (charge: FiadoCharge) => Promise<void>;
-  updateFiadoDueDate: (transactionId: string, dueDateCivil: string) => Promise<void>;
+  updateFiadoDueDate: (
+    transactionId: string,
+    dueDateCivil: string,
+    correction?: CorrectionInput
+  ) => Promise<void>;
 };
 
 export const TransactionContext = createContext<
@@ -101,10 +118,15 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [deps, uid]);
 
   const createTransaction = useCallback(
-    async (transaction: Transaction, priceUpdates: ProductPriceUpdate[] = []) => {
+    async (
+      transaction: Transaction,
+      priceUpdates: ProductPriceUpdate[] = [],
+      correction?: CorrectionInput
+    ) => {
       const transactionId = await deps.createTransactionUsecase.execute(
         transaction,
-        priceUpdates
+        priceUpdates,
+        correction
       );
       return transactionId;
     },
@@ -112,22 +134,38 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const deleteTransaction = useCallback(
-    async (transaction: Transaction) => {
-      await deps.deleteTransactionUsecase.execute(transaction);
+    async (transaction: Transaction, correction?: CorrectionInput) => {
+      await deps.deleteTransactionUsecase.execute(transaction, correction);
     },
     [deps]
   );
 
   const updateTransaction = useCallback(
-    async (transaction: Transaction, priceUpdates: ProductPriceUpdate[] = []) => {
-      await deps.updateTransactionUsecase.execute(transaction, priceUpdates);
+    async (
+      transaction: Transaction,
+      priceUpdates: ProductPriceUpdate[] = [],
+      correction?: CorrectionInput
+    ) => {
+      await deps.updateTransactionUsecase.execute(
+        transaction,
+        priceUpdates,
+        correction
+      );
     },
     [deps]
   );
 
   const markAsPaid = useCallback(
-    async (transactionId: string, paymentMethod: PaymentMethod = "pix") => {
-      await deps.transactionRepository.markAsPaid(transactionId, paymentMethod);
+    async (
+      transactionId: string,
+      paymentMethod: PaymentMethod = "pix",
+      correction?: CorrectionInput
+    ) => {
+      await deps.transactionRepository.markAsPaid(
+        transactionId,
+        paymentMethod,
+        correction
+      );
     },
     [deps]
   );
@@ -141,8 +179,11 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const undoFiadoPayment = useCallback(
-    async (paymentId: string) => {
-      const payment = await deps.creditPaymentRepository.undoPayment(paymentId);
+    async (paymentId: string, correction?: CorrectionInput) => {
+      const payment = await deps.creditPaymentRepository.undoPayment(
+        paymentId,
+        correction
+      );
       return payment;
     },
     [deps]
@@ -156,8 +197,16 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const updateFiadoDueDate = useCallback(
-    async (transactionId: string, dueDateCivil: string) => {
-      await deps.transactionRepository.updateDueDate(transactionId, dueDateCivil);
+    async (
+      transactionId: string,
+      dueDateCivil: string,
+      correction?: CorrectionInput
+    ) => {
+      await deps.transactionRepository.updateDueDate(
+        transactionId,
+        dueDateCivil,
+        correction
+      );
     },
     [deps]
   );

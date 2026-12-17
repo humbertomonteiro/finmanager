@@ -2,6 +2,8 @@ import React, { useMemo, useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { useOrders } from "../../../../contexts/OrderContext";
+import { useClosing } from "../../../../contexts/ClosingContext";
+import { CorrectionReasonField } from "../../closing/CorrectionReason";
 import { Customer } from "../../../../../domain/entities/Customer";
 import type { GraphicOrder, OrderItem } from "../../../../../domain/entities/GraphicOrder";
 import type { OrderPayment } from "../../../../../domain/entities/OrderPayment";
@@ -64,6 +66,7 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
 }) => {
   const { customers, createCustomer } = useCustomer();
   const { orders, createOrder, updateOrder } = useOrders();
+  const { isLocked, lockingClosing, fetchClosings } = useClosing();
   const today = todayCivilDate();
 
   const initial = editing ?? prefill;
@@ -122,6 +125,7 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
   const [depositAmount, setDepositAmount] = useState("");
   const [depositDate, setDepositDate] = useState(today);
   const [depositMethod, setDepositMethod] = useState<ReceiptPaymentMethod>("pix");
+  const [depositCorrectionReason, setDepositCorrectionReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -191,6 +195,12 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
         return;
       }
 
+      const depositLocked = withDeposit && isLocked(depositDate);
+      if (depositLocked && depositCorrectionReason.trim().length < 3) {
+        throw new Error(
+          "O sinal é de um dia fechado: escreva o motivo da correção para criar o pedido com sinal."
+        );
+      }
       const result = await createOrder({
         order: {
           customerId: selectedCustomerId,
@@ -207,9 +217,13 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
               amountCents: parseMoneyToCents(depositAmount),
               dateCivil: depositDate,
               paymentMethod: depositMethod,
+              correction: depositLocked
+                ? { reason: depositCorrectionReason.trim() }
+                : undefined,
             }
           : undefined,
       });
+      if (depositLocked) await fetchClosings();
       onSaved(result);
     } catch (err) {
       setFeedback(errorMessage(err));
@@ -439,6 +453,15 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
                 </select>
               </div>
             </div>
+          )}
+          {withDeposit && isLocked(depositDate) && (
+            <CorrectionReasonField
+              lockedDateCivil={depositDate}
+              closingDateCivil={lockingClosing(depositDate)?.dateCivil}
+              value={depositCorrectionReason}
+              onChange={setDepositCorrectionReason}
+              id="order-deposit-correction"
+            />
           )}
           {!withDeposit && (
             <p className={styles.hint}>
