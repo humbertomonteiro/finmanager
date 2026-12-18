@@ -51,6 +51,8 @@ import { formatCount } from "../../../../../utils/formatNumber";
 import { CreateOrderForm, type OrderFormPrefill } from "../CreateOrderForm";
 import { EmptyState } from "../../../shared/EmptyState";
 import { DateField } from "../../../shared/DateField";
+import { CollapsibleItemsList } from "../../../shared/CollapsibleItemsList";
+import { itemsCountLabel } from "../../../../../utils/itemsPreview";
 import styles from "./ordersList.module.css";
 import { FaWhatsapp } from "react-icons/fa6";
 
@@ -898,23 +900,23 @@ export const OrdersList: React.FC = () => {
 
                     {order.items.length > 0 && (
                       <div>
-                        <div className={styles.listTitle}>Itens</div>
-                        {order.items.map((item, index) => (
-                          <div key={index} className="fm-kv">
-                            <span className="fm-kv-label">
-                              {item.quantity}× {item.description}
-                            </span>
-                            <span className="fm-kv-value">
-                              {formatCurrency(item.quantity * item.unitPriceCents)}
-                            </span>
-                          </div>
-                        ))}
-                        <div className="fm-kv">
-                          <span className="fm-kv-label">
-                            <strong>Total do pedido</strong>
-                          </span>
-                          <span className="fm-kv-value">{formatCurrency(order.totalCents)}</span>
+                        <div className={styles.listTitle}>
+                          Itens · {itemsCountLabel(order.items.length)}
                         </div>
+                        <CollapsibleItemsList
+                          rows={order.items.map((item) => ({
+                            label: `${item.quantity}× ${item.description}`,
+                            subtotalCents: item.quantity * item.unitPriceCents,
+                          }))}
+                          footer={
+                            <div className="fm-kv">
+                              <span className="fm-kv-label">
+                                <strong>Total do pedido</strong>
+                              </span>
+                              <span className="fm-kv-value">{formatCurrency(order.totalCents)}</span>
+                            </div>
+                          }
+                        />
                       </div>
                     )}
                     {order.notes && <p className="fm-hint">{order.notes}</p>}
