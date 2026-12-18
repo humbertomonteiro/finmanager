@@ -32,6 +32,7 @@ export const PricingSettings: React.FC = () => {
   const [fixedCosts, setFixedCosts] = useState("");
   const [revenue, setRevenue] = useState("");
   const [cardFee, setCardFee] = useState("0");
+  const [settlementDays, setSettlementDays] = useState("1");
   const [tax, setTax] = useState("0");
   const [monthlyIncomeGoal, setMonthlyIncomeGoal] = useState("");
   const [monthlyHours, setMonthlyHours] = useState("");
@@ -57,6 +58,7 @@ export const PricingSettings: React.FC = () => {
         : ""
     );
     setCardFee(percentToInput(settings.cardFeePercentage));
+    setSettlementDays(String(settings.cardSettlementDays));
     setTax(percentToInput(settings.taxPercentage));
   }, [settings, settingsLoaded]);
 
@@ -81,6 +83,18 @@ export const PricingSettings: React.FC = () => {
       setFeedback({ message: "Confira os percentuais informados.", ok: false });
       return;
     }
+    const settlementDaysValue = Number(settlementDays.replace(",", "."));
+    if (
+      !Number.isInteger(settlementDaysValue) ||
+      settlementDaysValue < 0 ||
+      settlementDaysValue > 60
+    ) {
+      setFeedback({
+        message: "O prazo da maquininha precisa ser um número de dias entre 0 e 60.",
+        ok: false,
+      });
+      return;
+    }
     setSaving(true);
     try {
       await saveSettings(
@@ -91,6 +105,7 @@ export const PricingSettings: React.FC = () => {
           monthlyFixedCostsCents: fixedCents,
           averageMonthlyRevenueCents: revenueCents,
           cardFeePercentage: cardFeeValue,
+          cardSettlementDays: settlementDaysValue,
           taxPercentage: taxValue,
         })
       );
@@ -247,6 +262,23 @@ export const PricingSettings: React.FC = () => {
           />
           <p className="fm-hint">
             No cenário cartão, o preço já vem com a taxa embutida.
+          </p>
+        </div>
+        <div>
+          <label className="fm-field-label" htmlFor="pricing-settlement-days">
+            Prazo da maquininha (dias)
+          </label>
+          <input
+            id="pricing-settlement-days"
+            type="text"
+            inputMode="numeric"
+            placeholder="1"
+            value={settlementDays}
+            onChange={(e) => setSettlementDays(e.target.value)}
+          />
+          <p className="fm-hint">
+            Em quantos dias o cartão cai na conta (1 = dia seguinte). Usado
+            na previsão do fechamento.
           </p>
         </div>
         <div>

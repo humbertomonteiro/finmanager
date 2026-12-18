@@ -38,6 +38,7 @@ import {
   readCorrectionPlan,
   writeCorrectionPlan,
 } from "./cashClosingLock";
+import { placeDayMovements } from "../../domain/services/moneyPlaces";
 import { requireUid, type UidProvider } from "./owner";
 
 export class CashClosingRepository implements ICashClosingRepository {
@@ -93,6 +94,12 @@ export class CashClosingRepository implements ICashClosingRepository {
     }
     const entries = await loadCashEntries(uid);
     const totals = computeDaySummary(dateCivil, entries);
+    const accountExpectedCents = placeDayMovements(dateCivil, {
+      transactions: entries.transactions,
+      creditPayments: entries.creditPayments,
+      orderPayments: entries.orderPayments,
+      moneyTransfers: entries.moneyTransfers ?? [],
+    }, { cardFeePercentage: 0, cardSettlementDays: 1 }).contaNetCents;
     const closing = new CashClosing({
       id: cashClosingDocId(uid, dateCivil),
       userId: uid,
@@ -100,6 +107,12 @@ export class CashClosingRepository implements ICashClosingRepository {
       totals,
       countedCashCents: input.countedCashCents,
       differenceCents: input.countedCashCents - totals.expectedCashCents,
+      accountExpectedCents,
+      countedAccountCents: input.countedAccountCents,
+      accountDifferenceCents:
+        input.countedAccountCents !== undefined
+          ? input.countedAccountCents - accountExpectedCents
+          : undefined,
       note: input.note,
       closedAt: new Date().toISOString(),
       corrected: false,

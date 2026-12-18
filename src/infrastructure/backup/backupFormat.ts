@@ -8,7 +8,9 @@
 // Versão 3: fiado/WhatsApp — pagamentos de fiado, cobranças e configurações.
 // Versão 4: pedidos da gráfica — pedidos e pagamentos de pedidos.
 // Versão 5: fechamento de caixa — fechamentos, correções e a trava do dia.
-export const BACKUP_VERSION = 5;
+// Versão 6: lugares do dinheiro — movimentações (depósitos/liquidações) e
+// conferência da conta no fechamento.
+export const BACKUP_VERSION = 6;
 
 export const BACKUP_COLLECTIONS = [
   "products",
@@ -23,6 +25,7 @@ export const BACKUP_COLLECTIONS = [
   "cashClosings",
   "cashClosingCorrections",
   "cashClosingLocks",
+  "moneyTransfers",
 ] as const;
 
 export type BackupCollection = (typeof BACKUP_COLLECTIONS)[number];

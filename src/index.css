@@ -322,10 +322,23 @@ a {
 }
 
 .fm-section-title {
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 700;
   color: var(--text-1);
   margin-bottom: var(--s-3);
+}
+
+/* Subtítulo dentro de um bloco: separa grupos sem virar outra seção. */
+.fm-subhead {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin: var(--s-4) 0 var(--s-2);
+}
+.fm-subhead:first-child {
+  margin-top: 0;
 }
 
 .fm-section-head {
@@ -397,6 +410,12 @@ button.fm-row:hover {
   color: var(--text-1);
   line-height: 1.35;
   overflow-wrap: anywhere;
+  /* Descrições longas nunca quebram a linha: máximo de 2 linhas com
+     reticências; o texto completo fica no detalhe, a um toque. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .fm-row-meta {
@@ -404,6 +423,19 @@ button.fm-row:hover {
   color: var(--text-2);
   line-height: 1.45;
   margin-top: 2px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Truncamento limpo reutilizável (2 linhas) para textos em listas. */
+.fm-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 
@@ -712,6 +744,25 @@ button.fm-row:hover {
 .fm-totalsbar strong {
   color: var(--text-1);
   font-variant-numeric: tabular-nums;
+}
+
+/* Celular primeiro: totais em 2 colunas legíveis, sem apertar. */
+@media (max-width: 480px) {
+  .fm-totalsbar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--s-2) var(--s-3);
+    font-size: 13px;
+  }
+  .fm-row-value {
+    font-size: 16px;
+  }
+  .fm-row {
+    padding: 12px var(--s-3);
+  }
+  .fm-kv {
+    gap: var(--s-3);
+  }
 }
 
 /* Linhas rótulo/valor alinhadas */

@@ -8,6 +8,9 @@ import { formatCount } from "../../../../../utils/formatNumber";
 import { useClosing } from "../../../../contexts/ClosingContext";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { useOrders } from "../../../../contexts/OrderContext";
+import { useMoneyPlaces } from "../../../../contexts/MoneyPlacesContext";
+import { useSettings } from "../../../../contexts/SettingsContext";
+import { placeDayMovements } from "../../../../../domain/services/moneyPlaces";
 import {
   formatCivilDate,
   todayCivilDate,
@@ -20,6 +23,7 @@ import {
   computeDaySummary,
   differenceLabel,
   entriesForDate,
+  isLockedDayError,
   unclosedEntryDates,
   type CashEntries,
 } from "../../../../../domain/services/cashClosing";
@@ -102,17 +106,20 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
     undoFiadoPayment,
   } = useTransaction();
   const { orderPayments, undoOrderPayment } = useOrders();
+  const { moneyTransfers, settleCardPayment } = useMoneyPlaces();
+  const { settings } = useSettings();
 
   const today = todayCivilDate();
   const entries: CashEntries = useMemo(
-    () => ({ transactions, creditPayments, orderPayments }),
-    [transactions, creditPayments, orderPayments]
+    () => ({ transactions, creditPayments, orderPayments, moneyTransfers }),
+    [transactions, creditPayments, orderPayments, moneyTransfers]
   );
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [closeDate, setCloseDate] = useState(today);
   const [closeDateValid, setCloseDateValid] = useState(true);
   const [countedInput, setCountedInput] = useState("");
+  const [accountInput, setAccountInput] = useState("");
   const [note, setNote] = useState("");
   const [showCloseForm, setShowCloseForm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -146,11 +153,55 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
   const countedCents = tryParseMoneyToCents(countedInput);
   const differenceCents =
     countedCents === null ? null : countedCents - closeSummary.expectedCashCents;
+  const settlementConfig = {
+    cardFeePercentage: settings.cardFeePercentage,
+    cardSettlementDays: settings.cardSettlementDays,
+  };
+  const accountMovements = placeDayMovements(closeDate, entries, settlementConfig);
+  const selectedMovements = selected
+    ? placeDayMovements(selected.dateCivil, entries, settlementConfig)
+    : undefined;
+
+  const handleSettleFromClosing = async (
+    source: import("../../../../../domain/services/moneyPlaces").CardSettlementSource
+  ) => {
+    try {
+      await settleCardPayment(source);
+      setFeedback({
+        message: `${formatCurrency(source.netCents)} caiu na conta (${source.title}).`,
+        ok: true,
+      });
+    } catch (err) {
+      if (isLockedDayError(err)) {
+        setModal({
+          title: "Confirmar queda em dia fechado",
+          description: err.message,
+          confirmLabel: "Confirmar com correção",
+          onConfirm: async (reason) => {
+            await settleCardPayment(source, todayCivilDate(), { reason });
+            setFeedback({ message: "Queda confirmada com correção registrada.", ok: true });
+          },
+        });
+        return;
+      }
+      setFeedback({ message: errorMessage(err), ok: false });
+    }
+  };
+  const accountCents =
+    accountInput.trim() === "" ? undefined : tryParseMoneyToCents(accountInput);
+  const accountDifferenceCents =
+    accountCents === undefined || accountCents === null
+      ? null
+      : accountCents - accountMovements.contaNetCents;
+  const anyDifference =
+    (differenceCents !== null && differenceCents !== 0) ||
+    (accountDifferenceCents !== null && accountDifferenceCents !== 0);
   const closeDateAlreadyClosed = closingForDate(closeDate);
 
   const openCloseForm = (dateCivil: string) => {
     setCloseDate(dateCivil);
     setCountedInput("");
+    setAccountInput("");
     setNote("");
     setShowCloseForm(true);
     setFeedback(null);
@@ -172,10 +223,17 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
       });
       return;
     }
-    if (differenceCents !== 0 && note.trim().length < 3) {
+    if (accountCents === null) {
+      setFeedback({
+        message: "Confira o valor do extrato da conta (ex.: 420,00) ou deixe em branco.",
+        ok: false,
+      });
+      return;
+    }
+    if (anyDifference && note.trim().length < 3) {
       setFeedback({
         message:
-          "A contagem não bateu com o esperado. Escreva uma observação explicando a diferença antes de fechar.",
+          "Alguma contagem não bateu com o esperado. Escreva uma observação explicando a diferença antes de fechar.",
         ok: false,
       });
       return;
@@ -185,6 +243,7 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
       const closing = await closeDay({
         dateCivil: closeDate,
         countedCashCents: countedCents,
+        countedAccountCents: accountCents,
         note: note.trim() || undefined,
       });
       setShowCloseForm(false);
@@ -278,7 +337,12 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
 
         <div className="fm-card">
           <h3 className="fm-section-title">Resumo do dia</h3>
-          <DaySummaryView totals={selected.totals} />
+          <DaySummaryView
+            totals={selected.totals}
+            places={selectedMovements}
+            closing={selected}
+            onSettle={(source) => void handleSettleFromClosing(source)}
+          />
         </div>
 
         <div className="fm-card">
@@ -471,13 +535,17 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
                 <div className={styles.correctionMeta}>
                   {formatMoment(correction.createdAt)}
                 </div>
-                <div className={styles.correctionReason}>
+                <div className={`${styles.correctionReason} fm-clamp-2`} title={correction.reason}>
                   Motivo: {correction.reason}
                 </div>
                 {correction.changes.length > 0 && (
                   <ul className={styles.changeList}>
                     {correction.changes.map((change, index) => (
-                      <li key={index}>
+                      <li
+                        key={index}
+                        className="fm-clamp-2"
+                        title={`${change.label}: ${change.before} → ${change.after}`}
+                      >
                         {change.label}: {change.before} → {change.after}
                       </li>
                     ))}
@@ -640,7 +708,11 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
           ) : (
             <>
               {/* 1º: o esperado */}
-              <DaySummaryView totals={closeSummary} />
+              <DaySummaryView
+                totals={closeSummary}
+                places={accountMovements}
+                onSettle={(source) => void handleSettleFromClosing(source)}
+              />
 
               {/* 2º: a contagem */}
               <div>
@@ -655,6 +727,37 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
                   onChange={(e) => setCountedInput(e.target.value)}
                 />
               </div>
+
+              <div>
+                <label className="fm-field-label" htmlFor="close-account">
+                  Conferido no extrato da conta (R$, opcional)
+                </label>
+                <input
+                  id="close-account"
+                  inputMode="decimal"
+                  placeholder="0,00"
+                  value={accountInput}
+                  onChange={(e) => setAccountInput(e.target.value)}
+                />
+                <p className="fm-hint">
+                  Movimento esperado da conta no dia:{" "}
+                  {formatCurrency(accountMovements.contaNetCents)} (Pix e
+                  movimentações).
+                </p>
+              </div>
+              {accountDifferenceCents !== null && (
+                <p
+                  className={`${styles.differenceLine} ${
+                    accountDifferenceCents === 0 ? styles.diffOk : styles.diffBad
+                  }`}
+                  role="status"
+                >
+                  Conta: {differenceLabel(accountDifferenceCents)}
+                  {accountDifferenceCents !== 0
+                    ? ` (extrato ${formatCurrency(accountCents ?? 0)} × movimento ${formatCurrency(accountMovements.contaNetCents)})`
+                    : ""}
+                </p>
+              )}
 
               {/* 3º: a diferença, ao vivo */}
               {differenceCents !== null && (
@@ -674,8 +777,8 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
               <div>
                 <label className="fm-field-label" htmlFor="close-note">
                   Observação{" "}
-                  {differenceCents !== null && differenceCents !== 0
-                    ? "(obrigatória: a contagem não bateu)"
+                  {anyDifference
+                    ? "(obrigatória: alguma contagem não bateu)"
                     : "(opcional)"}
                 </label>
                 <textarea

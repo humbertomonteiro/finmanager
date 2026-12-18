@@ -6,6 +6,8 @@ export interface CloseDayInput {
   dateCivil: string;
   /** Dinheiro contado na gaveta, em centavos. */
   countedCashCents: number;
+  /** Valor conferido no extrato da conta (opcional). */
+  countedAccountCents?: number;
   /** Observação (obrigatória quando a diferença não é zero). */
   note?: string;
 }

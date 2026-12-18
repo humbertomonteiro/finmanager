@@ -28,6 +28,12 @@ export interface CashClosingProps {
   countedCashCents: number;
   /** contado − esperado, em centavos (negativo = faltou). */
   differenceCents: number;
+  /** Movimento líquido da Conta no dia (Pix + transferências), em centavos. */
+  accountExpectedCents?: number;
+  /** Valor conferido no extrato da conta, em centavos (opcional). */
+  countedAccountCents?: number;
+  /** conferido − movimento esperado da conta, em centavos. */
+  accountDifferenceCents?: number;
   /** Observação do fechamento (obrigatória quando a diferença não é zero). */
   note?: string;
   /** Instante em que o dia foi fechado (ISO). */
@@ -87,8 +93,20 @@ export class CashClosing {
     }
     // A observação é exigida no fechamento. Depois de uma correção, o
     // motivo registrado da correção é a explicação da nova diferença.
+    if (this.props.countedAccountCents !== undefined) {
+      assertInt(this.props.countedAccountCents, "Valor conferido na conta");
+      if (this.props.countedAccountCents < 0) {
+        throw new Error("O valor conferido na conta não pode ser negativo.");
+      }
+      const accountDifference =
+        this.props.countedAccountCents - (this.props.accountExpectedCents ?? 0);
+      if (this.props.accountDifferenceCents !== accountDifference) {
+        throw new Error("A diferença da conta não confere com o extrato informado.");
+      }
+    }
     if (
-      this.props.differenceCents !== 0 &&
+      (this.props.differenceCents !== 0 ||
+        (this.props.accountDifferenceCents ?? 0) !== 0) &&
       !this.props.note &&
       this.props.corrections.length === 0
     ) {
@@ -123,6 +141,9 @@ export class CashClosing {
   }
   get countedCashCents() { return this.props.countedCashCents; }
   get differenceCents() { return this.props.differenceCents; }
+  get accountExpectedCents() { return this.props.accountExpectedCents; }
+  get countedAccountCents() { return this.props.countedAccountCents; }
+  get accountDifferenceCents() { return this.props.accountDifferenceCents; }
   get note() { return this.props.note; }
   get closedAt() { return this.props.closedAt; }
   get corrected() { return this.props.corrected; }

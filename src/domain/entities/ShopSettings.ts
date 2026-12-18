@@ -20,6 +20,8 @@ export interface ShopSettings {
   averageMonthlyRevenueCents: number;
   /** Taxa da maquininha em % do preço (cenário cartão). */
   cardFeePercentage: number;
+  /** Dias para o cartão cair na conta (D+1 padrão). */
+  cardSettlementDays: number;
   /** Imposto estimado em % do preço (MEI: o DAS fixo vai nos custos fixos). */
   taxPercentage: number;
   updatedAt?: Date;
@@ -46,6 +48,7 @@ export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
   monthlyFixedCostsCents: 0,
   averageMonthlyRevenueCents: 0,
   cardFeePercentage: 0,
+  cardSettlementDays: 1,
   taxPercentage: 0,
 };
 
@@ -113,6 +116,11 @@ export function normalizeShopSettings(
       DEFAULT_SHOP_SETTINGS.cardFeePercentage,
       30
     ),
+    cardSettlementDays:
+      typeof input?.cardSettlementDays === "number" &&
+      Number.isFinite(input.cardSettlementDays)
+        ? Math.min(Math.max(Math.round(input.cardSettlementDays), 0), 30)
+        : DEFAULT_SHOP_SETTINGS.cardSettlementDays,
     taxPercentage: normalizePercentage(
       input?.taxPercentage,
       DEFAULT_SHOP_SETTINGS.taxPercentage,

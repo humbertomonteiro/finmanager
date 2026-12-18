@@ -23,6 +23,8 @@ import {
   cashClosingFromFirestore,
   cashClosingToFirestore,
   assertNoUndefined,
+  moneyTransferFromFirestore,
+  moneyTransferToFirestore,
 } from "../repositories/moneyMapping";
 import {
   creditPaymentFromFirestore,
@@ -138,6 +140,11 @@ export async function importAccountData(
           );
         } else if (name === "orders") {
           payload = orderToFirestore(orderFromFirestore(item.data, item.id), uid);
+        } else if (name === "moneyTransfers") {
+          payload = moneyTransferToFirestore(
+            moneyTransferFromFirestore(item.data, item.id),
+            uid
+          );
         } else if (name === "orderPayments") {
           payload = orderPaymentToFirestore(
             orderPaymentFromFirestore(item.data, item.id),

@@ -50,6 +50,7 @@ import { shareReceiptImage } from "../../../../../infrastructure/receipt/receipt
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { formatCount } from "../../../../../utils/formatNumber";
 import { EmptyState } from "../../../shared/EmptyState";
+import { CollapsibleSection } from "../../../shared/CollapsibleSection";
 import { DateField } from "../../../shared/DateField";
 import styles from "./creditSalesList.module.css";
 import { FaWhatsapp } from "react-icons/fa6";
@@ -388,7 +389,12 @@ export const CreditSalesList: React.FC = () => {
 
   return (
     <div className={styles.container}>
-      {/* Métricas */}
+      {/* Resumo recolhível: o total em aberto fica no cabeçalho */}
+      <CollapsibleSection
+        title="Resumo do fiado"
+        summary={`${formatCurrency(summary.totalReceivableCents)} em aberto`}
+        defaultOpen
+      >
       <div className={styles.summaryGrid}>
         <div className={styles.summaryCard}>
           <div className={styles.summaryLabel}>Em aberto</div>
@@ -421,6 +427,7 @@ export const CreditSalesList: React.FC = () => {
           <div className={styles.summarySub}>fiado que entrou em caixa</div>
         </div>
       </div>
+      </CollapsibleSection>
 
       {feedback && (
         <p
