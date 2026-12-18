@@ -159,10 +159,14 @@ await page.getByRole("button", { name: /^Fiado/ }).click();
 await page.waitForTimeout(500);
 const lastMonth = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 10);
 const lastMonthCivil = lastMonth.toLocaleDateString("en-CA");
-await page.getByLabel("Data", { exact: false }).first().fill(lastMonthCivil);
+const [lastMonthYear, lastMonthMonth, lastMonthDay] = lastMonthCivil.split("-");
+await page
+  .getByLabel("Data", { exact: false })
+  .first()
+  .fill(`${lastMonthDay}/${lastMonthMonth}/${lastMonthYear}`);
 await page.waitForTimeout(400);
 const dueValue = await page.getByLabel("Vencimento do fiado").inputValue();
-check("vencimento acompanha o fim do mês da venda", dueValue.endsWith("-30") || dueValue.endsWith("-31") || dueValue.endsWith("-28") || dueValue.endsWith("-29"), `due=${dueValue}`);
+check("vencimento acompanha o fim do mês da venda", /^(30|31|28|29)\//.test(dueValue), `due=${dueValue}`);
 const productInput = page.getByPlaceholder("Nome ou código do produto...");
 await productInput.fill("Caderno pautado");
 await page.waitForTimeout(700);

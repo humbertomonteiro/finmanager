@@ -28,6 +28,7 @@ import {
   type NewProductInput,
 } from "../../product/ProductSearchInput";
 import { TransactionItemsList } from "../TransactionItemsList";
+import { DateField } from "../../../shared/DateField";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./createTransactionForm.module.css";
 
@@ -695,13 +696,12 @@ export const CreateTransactionForm: React.FC<Props> = ({
                       <label className="fm-field-label" htmlFor="fiado-due-date">
                         Vencimento do fiado *
                       </label>
-                      <input
+                      <DateField
                         id="fiado-due-date"
-                        type="date"
                         value={dueDateCivil}
                         min={dateCivil}
-                        onChange={(e) => {
-                          setDueDateCivil(e.target.value);
+                        onChange={(value) => {
+                          setDueDateCivil(value);
                           setDueTouched(true);
                         }}
                         required
@@ -874,15 +874,14 @@ export const CreateTransactionForm: React.FC<Props> = ({
                   <label className="fm-field-label" htmlFor="transaction-date">
                     Data do lançamento *
                   </label>
-                  <input
+                  <DateField
                     id="transaction-date"
-                    type="date"
                     value={dateCivil}
                     max={todayCivilDate()}
-                    onChange={(e) => {
-                      setDateCivil(e.target.value);
-                      if (!dueTouched && e.target.value) {
-                        setDueDateCivil(endOfMonthCivil(e.target.value));
+                    onChange={(value) => {
+                      setDateCivil(value);
+                      if (!dueTouched && value) {
+                        setDueDateCivil(endOfMonthCivil(value));
                       }
                     }}
                     required

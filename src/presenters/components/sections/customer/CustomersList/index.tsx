@@ -40,6 +40,7 @@ import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { formatCount } from "../../../../../utils/formatNumber";
 import { CreateCustomerForm } from "../CreateCustomerForm";
 import { EmptyState } from "../../../shared/EmptyState";
+import { DateField } from "../../../shared/DateField";
 import styles from "./customersList.module.css";
 import { FaUserPlus, FaWhatsapp } from "react-icons/fa6";
 
@@ -453,12 +454,11 @@ export const CustomersList: React.FC = () => {
                             <label className="fm-field-label" htmlFor={`cust-pay-date-${customer.id}`}>
                               Data do recebimento
                             </label>
-                            <input
+                            <DateField
                               id={`cust-pay-date-${customer.id}`}
-                              type="date"
                               value={paymentDate}
                               max={today}
-                              onChange={(e) => setPaymentDate(e.target.value)}
+                              onChange={setPaymentDate}
                               required
                             />
                           </div>

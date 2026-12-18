@@ -35,6 +35,7 @@ import {
   type CorrectionModalRequest,
 } from "../CorrectionReason";
 import { EmptyState } from "../../../shared/EmptyState";
+import { DateField } from "../../../shared/DateField";
 import styles from "../cashClosing.module.css";
 
 const TYPE_LABELS: Record<string, string> = {
@@ -110,6 +111,7 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [closeDate, setCloseDate] = useState(today);
+  const [closeDateValid, setCloseDateValid] = useState(true);
   const [countedInput, setCountedInput] = useState("");
   const [note, setNote] = useState("");
   const [showCloseForm, setShowCloseForm] = useState(false);
@@ -156,6 +158,13 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
 
   const handleCloseDay = async () => {
     setFeedback(null);
+    if (!closeDateValid) {
+      setFeedback({
+        message: "Informe uma data válida no formato dd/mm/aaaa.",
+        ok: false,
+      });
+      return;
+    }
     if (countedCents === null || countedCents < 0) {
       setFeedback({
         message: "Informe o dinheiro contado na gaveta (ex.: 152,30).",
@@ -613,12 +622,13 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
             <label className="fm-field-label" htmlFor="close-date">
               Dia a fechar
             </label>
-            <input
+            <DateField
               id="close-date"
-              type="date"
               value={closeDate}
               max={today}
-              onChange={(e) => setCloseDate(e.target.value)}
+              onChange={setCloseDate}
+              onValidityChange={setCloseDateValid}
+              required
             />
           </div>
 
@@ -687,7 +697,7 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
                   type="button"
                   className="fm-btn fm-btn-primary"
                   onClick={handleCloseDay}
-                  disabled={busy}
+                  disabled={busy || !closeDateValid}
                 >
                   {busy
                     ? "Fechando…"

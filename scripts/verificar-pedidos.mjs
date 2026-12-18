@@ -39,7 +39,9 @@ function civilPlus(days) {
     day: "2-digit",
   }).format(new Date());
   const [y, m, d] = today.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+  const civil = new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+  const [year, month, day] = civil.split("-");
+  return `${day}/${month}/${year}`;
 }
 
 const browser = await chromium.launch({ executablePath: EXE });
