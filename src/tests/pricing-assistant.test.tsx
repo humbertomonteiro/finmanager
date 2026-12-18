@@ -1,6 +1,14 @@
 // src/tests/pricing-assistant.test.tsx
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+
+// O contexto de configurações importa a config do Firebase; o teste usa
+// só o contexto, então basta um mock leve da config (sem .env local).
+vi.mock("../infrastructure/config/firebaseConfig", () => ({
+  auth: {},
+  db: {},
+}));
+
 import { PricingAssistant } from "../presenters/components/sections/pricing/PricingAssistant";
 import { SettingsContext } from "../presenters/contexts/SettingsContext";
 import {
