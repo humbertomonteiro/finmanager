@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Transaction, PAYMENT_METHOD_LABELS } from "../../../../../domain/entities/Transaction";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { itemsCountLabel, itemsPreviewLabel } from "../../../../../utils/itemsPreview";
 import { TransactionDetails } from "../TransactionDetails";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./transactionCard.module.css";
@@ -41,21 +42,22 @@ const TransactionCard: React.FC<TransactionCardProps> = ({
   const cfg = getTypeConfig(transaction.type);
   const isPending = transaction.isCredit && transaction.remainingCents > 0;
 
+  // Prévia compacta: primeiro item + "e mais N itens". A lista completa
+  // fica no detalhe, a um toque — a linha nunca vira uma parede de texto.
+  const itemsPreview = transaction.items?.length
+    ? itemsPreviewLabel(transaction.items)
+    : "";
+
   const title = transaction.customerName
     ? transaction.customerName
-    : transaction.description ||
-      (transaction.items?.length
-        ? transaction.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")
-        : cfg.label);
+    : transaction.description || itemsPreview || cfg.label;
 
   const metaParts: string[] = [PAYMENT_METHOD_LABELS[transaction.paymentMethod]];
   if (transaction.items?.length) {
-    metaParts.push(
-      `${transaction.items.length} ${transaction.items.length === 1 ? "item" : "itens"}`
-    );
+    metaParts.push(itemsCountLabel(transaction.items.length));
   }
-  if (transaction.customerName && transaction.items?.length) {
-    metaParts.push(transaction.items.map((i) => i.name).join(", "));
+  if (transaction.customerName && itemsPreview) {
+    metaParts.push(itemsPreview);
   }
   if (isPending && transaction.paidAmountCents > 0) {
     metaParts.push(`faltam ${formatCurrency(transaction.remainingCents)}`);
