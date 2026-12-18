@@ -12,6 +12,7 @@ import {
   unclosedEntryDates,
 } from "../../../../domain/services/cashClosing";
 import { formatCurrency } from "../../../../utils/formatCurrency";
+import { itemsPreviewLabel } from "../../../../utils/itemsPreview";
 import {
   formatCount,
   formatCurrencyShort,
@@ -739,7 +740,7 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
                         {t.customerName ||
                           t.description ||
                           (t.items.length > 0
-                            ? t.items.map((i) => i.name).join(", ")
+                            ? itemsPreviewLabel(t.items)
                             : "Venda")}
                       </span>
                       <span className="fm-row-meta">

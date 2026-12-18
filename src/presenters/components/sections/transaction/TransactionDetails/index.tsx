@@ -9,6 +9,8 @@ import {
 } from "../../../../../domain/entities/Transaction";
 import { formatCivilDate } from "../../../../../domain/civilDate";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { itemsCountLabel, itemsPreviewLabel } from "../../../../../utils/itemsPreview";
+import { CollapsibleItemsList } from "../../../shared/CollapsibleItemsList";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { useClosing } from "../../../../contexts/ClosingContext";
 import {
@@ -116,10 +118,12 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
     )?.phone
   );
 
+  // Sem descrição própria, o topo mostra a prévia compacta dos itens;
+  // a lista completa fica na seção Itens, logo abaixo.
   const description =
     transaction.description?.trim() ||
     (transaction.items.length > 0
-      ? transaction.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")
+      ? itemsPreviewLabel(transaction.items)
       : cfg.label);
 
   return (
@@ -250,23 +254,18 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
             )}
           </div>
 
-          {/* Itens */}
+          {/* Itens: lista longa começa recolhida (5 visíveis) e expande no toque */}
           {transaction.items && transaction.items.length > 0 && (
             <div className={styles.itemsSection}>
               <div className={styles.itemsTitle}>
-                {transaction.items.length}{" "}
-                {transaction.items.length === 1 ? "item" : "itens"}
+                {itemsCountLabel(transaction.items.length)}
               </div>
-              {transaction.items.map((item, i) => (
-                <div key={i} className="fm-kv">
-                  <span className="fm-kv-label">
-                    {item.name} × {item.quantity}
-                  </span>
-                  <span className="fm-kv-value">
-                    {formatCurrency(item.unitPriceCents * item.quantity)}
-                  </span>
-                </div>
-              ))}
+              <CollapsibleItemsList
+                rows={transaction.items.map((item) => ({
+                  label: `${item.name} × ${item.quantity}`,
+                  subtotalCents: item.unitPriceCents * item.quantity,
+                }))}
+              />
             </div>
           )}
         </div>
