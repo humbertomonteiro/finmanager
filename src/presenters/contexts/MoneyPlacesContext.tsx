@@ -7,6 +7,9 @@ import React, {
   useState,
 } from "react";
 import { MoneyTransferRepository } from "../../infrastructure/repositories/FirebaseMoneyTransferRepository";
+import { PlaceOrganizationRepository } from "../../infrastructure/repositories/FirebasePlaceOrganizationRepository";
+import type { PlaceAssignment } from "../../domain/services/organizePlaces";
+import { useOrders } from "./OrderContext";
 import type { CreateMoneyTransferInput } from "../../domain/interfaces/MoneyTransferRepositoryInterface";
 import type { MoneyTransfer } from "../../domain/entities/MoneyTransfer";
 import type { CorrectionInput } from "../../domain/services/cashClosing";
@@ -28,6 +31,10 @@ type MoneyPlacesContextType = {
     transferId: string,
     correction?: CorrectionInput
   ) => Promise<MoneyTransfer>;
+  /** Classifica lugares em lote ("Organizar lugares"). */
+  assignPlaces: (assignments: PlaceAssignment[]) => Promise<void>;
+  /** Desfaz a última classificação, restaurando os lugares anteriores. */
+  restorePlaces: (assignments: PlaceAssignment[]) => Promise<void>;
 };
 
 export const MoneyPlacesContext = createContext<
@@ -45,6 +52,11 @@ export const MoneyPlacesProvider: React.FC<{ children: React.ReactNode }> = ({
     () => new MoneyTransferRepository(() => uid),
     [uid]
   );
+  const organizationRepository = useMemo(
+    () => new PlaceOrganizationRepository(() => uid),
+    [uid]
+  );
+  const { fetchOrders } = useOrders();
 
   const fetchMoneyTransfers = useCallback(async () => {
     if (!uid) {
@@ -96,6 +108,24 @@ export const MoneyPlacesProvider: React.FC<{ children: React.ReactNode }> = ({
     [repository, fetchMoneyTransfers]
   );
 
+  // Transações e pagamentos de fiado se atualizam pelos listeners;
+  // pagamentos de pedidos precisam de uma releitura.
+  const assignPlaces = useCallback(
+    async (assignments: PlaceAssignment[]) => {
+      await organizationRepository.assignPlaces(assignments);
+      await fetchOrders();
+    },
+    [organizationRepository, fetchOrders]
+  );
+
+  const restorePlaces = useCallback(
+    async (assignments: PlaceAssignment[]) => {
+      await organizationRepository.restorePlaces(assignments);
+      await fetchOrders();
+    },
+    [organizationRepository, fetchOrders]
+  );
+
   useEffect(() => {
     void fetchMoneyTransfers();
   }, [fetchMoneyTransfers]);
@@ -107,6 +137,8 @@ export const MoneyPlacesProvider: React.FC<{ children: React.ReactNode }> = ({
       createTransfer,
       settleCardPayment,
       reverseTransfer,
+      assignPlaces,
+      restorePlaces,
     }),
     [
       moneyTransfers,
@@ -114,6 +146,8 @@ export const MoneyPlacesProvider: React.FC<{ children: React.ReactNode }> = ({
       createTransfer,
       settleCardPayment,
       reverseTransfer,
+      assignPlaces,
+      restorePlaces,
     ]
   );
 

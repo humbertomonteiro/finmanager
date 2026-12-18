@@ -197,6 +197,25 @@ service cloud.firestore {
             || !isLockedDate(data.cancelledAt));
     }
 
+    // Lugar do dinheiro classificado à mão ("Organizar lugares"):
+    // campo opcional com enum fechado + quando foi classificado.
+    function validPlaceFields(data) {
+      return (!('moneyPlace' in data) || data.moneyPlace == null
+            || data.moneyPlace in ['gaveta', 'conta', 'maquininha'])
+        && (!('placeAssignedAt' in data) || data.placeAssignedAt == null
+            || dateLike(data.placeAssignedAt));
+    }
+
+    // Correção só de classificação: muda apenas o lugar (e o carimbo
+    // de atualização). Valor, data e forma não mudam, então pode
+    // acontecer em dia fechado sem o fluxo de correção com motivo —
+    // o registro gravado do fechamento não é reescrito.
+    function placeClassificationOnly() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['moneyPlace', 'placeAssignedAt', 'updatedAt'])
+        && validPlaceFields(request.resource.data);
+    }
+
     function validLockMeta(data) {
       return optShortString(data, 'cashClosingCorrectionId', 200)
         && optShortString(data, 'cashMovementPaymentId', 200)
@@ -270,6 +289,7 @@ service cloud.firestore {
             || (data.items is list && data.items.size() <= 200))
         && (!('date' in data) || dateLike(data.date))
         && (!('paidAt' in data) || data.paidAt == null || dateLike(data.paidAt))
+        && validPlaceFields(data)
         && validLockMeta(data);
     }
 
@@ -301,6 +321,7 @@ service cloud.firestore {
         && (!('updatedAt' in data) || dateLike(data.updatedAt))
         && (!('reversedAt' in data) || data.reversedAt == null
             || dateLike(data.reversedAt))
+        && validPlaceFields(data)
         && validLockMeta(data);
     }
 
@@ -353,6 +374,9 @@ service cloud.firestore {
             || (data.taxPercentage is number
                 && data.taxPercentage >= 0
                 && data.taxPercentage <= 60))
+        // Regras de lugar (palavra-chave → lugar), validadas no app.
+        && (!('placeRules' in data) || data.placeRules == null
+            || (data.placeRules is list && data.placeRules.size() <= 50))
         && (!('updatedAt' in data) || dateLike(data.updatedAt));
     }
 
@@ -416,6 +440,7 @@ service cloud.firestore {
         && (!('updatedAt' in data) || dateLike(data.updatedAt))
         && (!('reversedAt' in data) || data.reversedAt == null
             || dateLike(data.reversedAt))
+        && validPlaceFields(data)
         && validLockMeta(data);
     }
 
@@ -536,6 +561,7 @@ service cloud.firestore {
       allow update: if ownerUpdate() && validTransaction(request.resource.data)
         && ((!isLockedDate(resource.data.get('date', ''))
               && !isLockedDate(request.resource.data.get('date', '')))
+            || placeClassificationOnly()
             || cashMovementOnlyTransaction(docId)
             || correctionCovers(
                 request.resource.data.get('cashClosingCorrectionId', ''), docId));
@@ -560,6 +586,7 @@ service cloud.firestore {
       allow update: if ownerUpdate() && validCreditPayment(request.resource.data)
         && ((!isLockedDate(resource.data.date)
               && !isLockedDate(request.resource.data.date))
+            || placeClassificationOnly()
             || correctionCovers(
                 request.resource.data.get('cashClosingCorrectionId', ''), docId));
       allow delete: if isOwnerData(resource.data)
@@ -611,6 +638,7 @@ service cloud.firestore {
       allow update: if ownerUpdate() && validOrderPayment(request.resource.data)
         && ((!isLockedDate(resource.data.date)
               && !isLockedDate(request.resource.data.date))
+            || placeClassificationOnly()
             || correctionCovers(
                 request.resource.data.get('cashClosingCorrectionId', ''), docId));
       allow delete: if isOwnerData(resource.data)

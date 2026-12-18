@@ -17,6 +17,8 @@ import type { OrderPayment } from "../../domain/entities/OrderPayment";
 import type { CorrectionInput } from "../../domain/services/cashClosing";
 import { todayCivilDate } from "../../domain/civilDate";
 import { useAuth } from "./AuthContext";
+import { useSettings } from "./SettingsContext";
+import { placeFromRules } from "../../domain/services/organizePlaces";
 
 type OrderContextType = {
   orders: GraphicOrder[];
@@ -58,6 +60,8 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const { user } = useAuth();
+  const { settings } = useSettings();
+  const placeRules = settings.placeRules;
   const uid = user?.uid ?? null;
   const [orders, setOrders] = useState<GraphicOrder[]>([]);
   const [orderPayments, setOrderPayments] = useState<OrderPayment[]>([]);
@@ -80,11 +84,24 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const createOrder = useCallback(
     async (input: CreateOrderInput) => {
-      const result = await repository.create(input);
+      // Regra futura de lugar para o sinal recebido na criação.
+      const deposit = input.deposit
+        ? {
+            ...input.deposit,
+            moneyPlace:
+              input.deposit.moneyPlace ??
+              placeFromRules(
+                `${input.order.title} ${input.order.customerName}`,
+                input.deposit.paymentMethod,
+                placeRules
+              ),
+          }
+        : undefined;
+      const result = await repository.create({ ...input, deposit });
       await fetchOrders();
       return result;
     },
-    [repository, fetchOrders]
+    [repository, fetchOrders, placeRules]
   );
 
   const updateOrder = useCallback(
@@ -98,11 +115,24 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const registerOrderPayment = useCallback(
     async (orderId: string, input: RegisterOrderPaymentInput) => {
-      const payment = await repository.registerPayment(orderId, input);
+      const order = orders.find((o) => o.id === orderId);
+      const moneyPlace =
+        input.moneyPlace ??
+        (order
+          ? placeFromRules(
+              `${order.title} ${order.customerName}`,
+              input.paymentMethod,
+              placeRules
+            )
+          : undefined);
+      const payment = await repository.registerPayment(orderId, {
+        ...input,
+        moneyPlace,
+      });
       await fetchOrders();
       return payment;
     },
-    [repository, fetchOrders]
+    [repository, fetchOrders, orders, placeRules]
   );
 
   const undoOrderPayment = useCallback(

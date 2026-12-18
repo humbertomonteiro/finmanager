@@ -20,6 +20,12 @@ import type { ProductPriceUpdate } from "../../domain/interfaces/TransactionRepo
 import { Transaction, type PaymentMethod } from "../../domain/entities/Transaction";
 import type { CorrectionInput } from "../../domain/services/cashClosing";
 import { useAuth } from "./AuthContext";
+import { useSettings } from "./SettingsContext";
+import {
+  applyPlaceRuleToTransaction,
+  placeFromRules,
+} from "../../domain/services/organizePlaces";
+import { isOpenCredit } from "../../domain/services/fiado";
 
 type TransactionContextType = {
   transactions: Transaction[];
@@ -66,6 +72,8 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const { user } = useAuth();
+  const { settings } = useSettings();
+  const placeRules = settings.placeRules;
   const uid = user?.uid ?? null;
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [creditPayments, setCreditPayments] = useState<CreditPayment[]>([]);
@@ -123,14 +131,17 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
       priceUpdates: ProductPriceUpdate[] = [],
       correction?: CorrectionInput
     ) => {
+      // Regra futura de lugar: lançamento novo sem forma conhecida e
+      // com a palavra-chave na descrição já nasce classificado.
+      const withPlaceRule = applyPlaceRuleToTransaction(transaction, placeRules);
       const transactionId = await deps.createTransactionUsecase.execute(
-        transaction,
+        withPlaceRule,
         priceUpdates,
         correction
       );
       return transactionId;
     },
-    [deps]
+    [deps, placeRules]
   );
 
   const deleteTransaction = useCallback(
@@ -172,10 +183,32 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const registerFiadoPayment = useCallback(
     async (input: RegisterCreditPaymentInput) => {
-      const payment = await deps.creditPaymentRepository.registerPayment(input);
+      // Regra futura de lugar sobre as descrições das vendas abertas
+      // do cliente (é delas que o pagamento se compõe).
+      const openSalesText = transactions
+        .filter(
+          (t) =>
+            isOpenCredit(t) &&
+            (input.customerId
+              ? t.customerId === input.customerId
+              : t.customerName === input.customerName)
+        )
+        .map((t) => t.description ?? "")
+        .join(" ");
+      const moneyPlace =
+        input.moneyPlace ??
+        placeFromRules(
+          `${input.customerName} ${openSalesText}`,
+          input.paymentMethod,
+          placeRules
+        );
+      const payment = await deps.creditPaymentRepository.registerPayment({
+        ...input,
+        moneyPlace,
+      });
       return payment;
     },
-    [deps]
+    [deps, transactions, placeRules]
   );
 
   const undoFiadoPayment = useCallback(

@@ -35,6 +35,7 @@ import { formatCount } from "../../../../utils/formatNumber";
 import TransactionCard from "../../sections/transaction/TransactionCard";
 import Metrics from "../../sections/transaction/Metrics";
 import { EmptyState } from "../../shared/EmptyState";
+import { OrganizePlacesBanner } from "../../sections/places/OrganizePlacesBanner";
 import styles from "./transactionContent.module.css";
 
 interface TransactionContentProps {
@@ -212,6 +213,11 @@ export default function TransactionContent({
         transactions={transactions}
         period={period}
         onCreditClick={() => handleActiveView("credit-sales")}
+      />
+
+      <OrganizePlacesBanner
+        entries={{ transactions, creditPayments, orderPayments, moneyTransfers }}
+        onOpen={() => handleActiveView("organize-places")}
       />
 
       {/* Busca e filtros */}

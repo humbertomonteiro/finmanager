@@ -4,6 +4,7 @@ import {
   type CreditPaymentStatus,
   type ReceiptPaymentMethod,
 } from "./CreditPayment";
+import { isMoneyPlace, type MoneyPlace } from "./MoneyTransfer";
 
 export type OrderPaymentStatus = CreditPaymentStatus;
 
@@ -19,6 +20,10 @@ export interface OrderPaymentProps {
   /** Dia civil do recebimento (AAAA-MM-DD). */
   date: string;
   paymentMethod: ReceiptPaymentMethod;
+  /** Lugar classificado à mão (manda sobre a forma de recebimento). */
+  moneyPlace?: MoneyPlace;
+  /** Quando o lugar foi classificado à mão. */
+  placeAssignedAt?: Date;
   /** Saldo do pedido logo depois deste pagamento, em centavos. */
   remainingAfterCents: number;
   /** Era o sinal (primeiro pagamento) do pedido? */
@@ -65,6 +70,9 @@ export class OrderPayment {
     if (!isReceiptPaymentMethod(this.props.paymentMethod)) {
       throw new Error("Informe como o pagamento foi recebido (Pix, dinheiro ou cartão).");
     }
+    if (this.props.moneyPlace !== undefined && !isMoneyPlace(this.props.moneyPlace)) {
+      throw new Error("Lugar do dinheiro inválido.");
+    }
     if (
       !Number.isSafeInteger(this.props.remainingAfterCents) ||
       this.props.remainingAfterCents < 0
@@ -82,6 +90,21 @@ export class OrderPayment {
   get amountCents() { return this.props.amountCents; }
   get dateCivil() { return this.props.date; }
   get paymentMethod() { return this.props.paymentMethod; }
+  get moneyPlace() { return this.props.moneyPlace; }
+  get placeAssignedAt() { return this.props.placeAssignedAt; }
+
+  /** Classifica (ou limpa) o lugar sem mexer em valor nem data. */
+  public assignMoneyPlace(place: MoneyPlace | undefined, at = new Date()) {
+    if (place === undefined) {
+      delete this.props.moneyPlace;
+      delete this.props.placeAssignedAt;
+    } else {
+      if (!isMoneyPlace(place)) throw new Error("Lugar do dinheiro inválido.");
+      this.props.moneyPlace = place;
+      this.props.placeAssignedAt = at;
+    }
+    this.props.updatedAt = at;
+  }
   get remainingAfterCents() { return this.props.remainingAfterCents; }
   get isDeposit() { return this.props.isDeposit; }
   get status() { return this.props.status; }

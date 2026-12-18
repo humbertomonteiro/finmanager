@@ -13,7 +13,7 @@ import {
   type MoneyPlace,
   type MoneyTransfer,
 } from "../entities/MoneyTransfer";
-import { placeLabel, placeOfMethod, type PlaceFilter } from "./moneyPlaces";
+import { effectivePlaceOf, placeLabel, type PlaceFilter } from "./moneyPlaces";
 
 /**
  * Linha do tempo unificada de Transações.
@@ -108,7 +108,7 @@ function transactionEntry(t: Transaction): TimelineEntry {
     dateCivil: t.dateCivil,
     valueCents: t.valueCents,
     paymentMethodLabel: methodLabel(t.paymentMethod),
-    place: placeOfMethod(t.paymentMethod),
+    place: effectivePlaceOf(t),
     transaction: t,
     sortStamp: stamp,
   };
@@ -241,7 +241,7 @@ export function buildTimeline(
       valueCents: payment.amountCents,
       cashCents: payment.amountCents,
       paymentMethodLabel: methodLabel(payment.paymentMethod),
-      place: placeOfMethod(payment.paymentMethod),
+      place: effectivePlaceOf(payment),
       remainingCents: payment.remainingAfterCents,
       searchText: `${payment.orderTitle} ${payment.customerName} pedido`,
       orderPayment: payment,
@@ -269,7 +269,7 @@ export function buildTimeline(
       valueCents: payment.amountCents,
       cashCents: payment.amountCents,
       paymentMethodLabel: methodLabel(payment.paymentMethod),
-      place: placeOfMethod(payment.paymentMethod),
+      place: effectivePlaceOf(payment),
       searchText: `${payment.customerName ?? ""} fiado recebimento`,
       creditPayment: payment,
       sortStamp: payment.createdAt ? payment.createdAt.getTime() : 0,
@@ -294,7 +294,7 @@ export function buildTimeline(
       valueCents: legacyPaid,
       cashCents: legacyPaid,
       paymentMethodLabel: methodLabel(t.paymentMethod),
-      place: placeOfMethod(t.paymentMethod),
+      place: effectivePlaceOf(t),
       searchText: `${t.customerName ?? ""} fiado recebimento`,
       transaction: t,
       sortStamp: t.updatedAt ? t.updatedAt.getTime() : 0,

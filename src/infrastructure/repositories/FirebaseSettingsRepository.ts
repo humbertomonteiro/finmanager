@@ -53,6 +53,9 @@ export function shopSettingsFromFirestore(
           : undefined,
       taxPercentage:
         typeof data.taxPercentage === "number" ? data.taxPercentage : undefined,
+      placeRules: Array.isArray(data.placeRules)
+        ? (data.placeRules as ShopSettings["placeRules"])
+        : undefined,
       updatedAt: parseDateValue(data.updatedAt),
     },
     uid
@@ -78,6 +81,7 @@ export function shopSettingsToFirestore(
     cardFeePercentage: settings.cardFeePercentage,
     cardSettlementDays: settings.cardSettlementDays,
     taxPercentage: settings.taxPercentage,
+    placeRules: settings.placeRules.map((rule) => ({ ...rule })),
     updatedAt: new Date().toISOString(),
   };
   assertNoUndefined(payload, "settings");

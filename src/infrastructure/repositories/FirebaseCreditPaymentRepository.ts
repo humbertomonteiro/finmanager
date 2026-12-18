@@ -74,6 +74,12 @@ function saleAfterPayment(
     sale.lastPaymentAtCivil && sale.lastPaymentAtCivil > dateCivil
       ? sale.lastPaymentAtCivil
       : dateCivil;
+  // Forma conhecida define o lugar: a classificação manual feita
+  // sobre o recebido legado sai de cena. Com "outro", ela fica.
+  const methodDefinesPlace =
+    paymentMethod === "pix" ||
+    paymentMethod === "dinheiro" ||
+    paymentMethod === "cartao";
   return new Transaction({
     ...sale.toDTO(),
     paidAmountCents: newPaidAmount,
@@ -81,6 +87,8 @@ function saleAfterPayment(
     paidAt: fullyPaid ? lastPaymentAt : undefined,
     lastPaymentAt,
     paymentMethod,
+    moneyPlace: methodDefinesPlace ? undefined : sale.moneyPlace,
+    placeAssignedAt: methodDefinesPlace ? undefined : sale.placeAssignedAt,
     creditPaymentIds: [...sale.creditPaymentIds, paymentId],
   });
 }
@@ -227,6 +235,8 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
         amountCents: input.amountCents,
         date: input.dateCivil,
         paymentMethod: input.paymentMethod,
+        moneyPlace: input.moneyPlace,
+        placeAssignedAt: input.moneyPlace ? new Date() : undefined,
         allocations: simulatedAllocations,
         remainingAfterCents: totalOpenBefore - input.amountCents,
         status: "active",
@@ -315,6 +325,8 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
         amountCents: input.amountCents,
         date: input.dateCivil,
         paymentMethod: input.paymentMethod,
+        moneyPlace: input.moneyPlace,
+        placeAssignedAt: input.moneyPlace ? new Date() : undefined,
         allocations,
         remainingAfterCents: totalOpenBefore - input.amountCents,
         status: "active",

@@ -3,6 +3,7 @@ import type {
   ReceiptPaymentMethod,
 } from "../entities/CreditPayment";
 import type { CorrectionInput } from "../services/cashClosing";
+import type { MoneyPlace } from "../entities/MoneyTransfer";
 
 export interface RegisterCreditPaymentInput {
   customerId?: string;
@@ -11,6 +12,8 @@ export interface RegisterCreditPaymentInput {
   /** Dia civil do recebimento (AAAA-MM-DD). */
   dateCivil: string;
   paymentMethod: ReceiptPaymentMethod;
+  /** Lugar vindo de uma regra futura (palavra-chave), quando houver. */
+  moneyPlace?: MoneyPlace;
   /** Correção de dia fechado (motivo), quando a data está travada. */
   correction?: CorrectionInput;
 }

@@ -1,4 +1,39 @@
 import { CREDIT_MARKUP_PERCENTAGE } from "./Transaction";
+import { isMoneyPlace, type MoneyPlace } from "./MoneyTransfer";
+
+/**
+ * Regra de lugar para lançamentos futuros: quando um lançamento novo
+ * sem forma conhecida traz a palavra-chave na descrição, ele já nasce
+ * classificado no lugar da regra.
+ */
+export interface PlaceRule {
+  keyword: string;
+  place: MoneyPlace;
+}
+
+export const MAX_PLACE_RULES = 50;
+export const MAX_PLACE_RULE_KEYWORD_LENGTH = 60;
+
+/** Normaliza regras vindas de qualquer fonte (Firestore, backup, tela). */
+export function normalizePlaceRules(input: unknown): PlaceRule[] {
+  if (!Array.isArray(input)) return [];
+  const rules: PlaceRule[] = [];
+  const seen = new Set<string>();
+  for (const raw of input) {
+    if (!raw || typeof raw !== "object") continue;
+    const record = raw as Record<string, unknown>;
+    const keyword =
+      typeof record.keyword === "string" ? record.keyword.trim() : "";
+    if (!keyword || keyword.length > MAX_PLACE_RULE_KEYWORD_LENGTH) continue;
+    if (!isMoneyPlace(record.place)) continue;
+    const key = keyword.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rules.push({ keyword, place: record.place });
+    if (rules.length >= MAX_PLACE_RULES) break;
+  }
+  return rules;
+}
 
 export interface ShopSettings {
   userId?: string;
@@ -24,6 +59,8 @@ export interface ShopSettings {
   cardSettlementDays: number;
   /** Imposto estimado em % do preço (MEI: o DAS fixo vai nos custos fixos). */
   taxPercentage: number;
+  /** Regras de lugar para lançamentos futuros (palavra-chave → lugar). */
+  placeRules: PlaceRule[];
   updatedAt?: Date;
 }
 
@@ -50,6 +87,7 @@ export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
   cardFeePercentage: 0,
   cardSettlementDays: 1,
   taxPercentage: 0,
+  placeRules: [],
 };
 
 function normalizePercentage(
@@ -126,6 +164,7 @@ export function normalizeShopSettings(
       DEFAULT_SHOP_SETTINGS.taxPercentage,
       60
     ),
+    placeRules: normalizePlaceRules(input?.placeRules),
     updatedAt: input?.updatedAt,
   };
 }
@@ -188,5 +227,16 @@ export function validateShopSettings(settings: ShopSettings): void {
     settings.taxPercentage > 60
   ) {
     throw new Error("O imposto estimado precisa ficar entre 0% e 60%.");
+  }
+  if (!Array.isArray(settings.placeRules) || settings.placeRules.length > MAX_PLACE_RULES) {
+    throw new Error(`Guarde no máximo ${MAX_PLACE_RULES} regras de lugar.`);
+  }
+  for (const rule of settings.placeRules) {
+    if (!rule.keyword.trim() || rule.keyword.trim().length > MAX_PLACE_RULE_KEYWORD_LENGTH) {
+      throw new Error("Cada regra de lugar precisa de uma palavra curta.");
+    }
+    if (!isMoneyPlace(rule.place)) {
+      throw new Error("Cada regra de lugar precisa de um lugar válido.");
+    }
   }
 }

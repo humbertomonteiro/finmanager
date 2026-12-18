@@ -16,6 +16,7 @@ import { OrdersList } from "../../components/sections/order/OrdersList";
 import { CashClosingList } from "../../components/sections/closing/CashClosingList";
 import { SystemResetSettings } from "../../components/sections/product/SystemResetSettings";
 import { PricingPage } from "../../components/sections/pricing/PricingPage";
+import { OrganizePlacesPage } from "../../components/sections/places/OrganizePlacesPage";
 import type { OrderFormPrefill } from "../../components/sections/order/CreateOrderForm";
 import { CustomersList } from "../../components/sections/customer/CustomersList";
 import { CustomerMigration } from "../../components/sections/customer/CustomerMigration";
@@ -34,7 +35,7 @@ export type EditingData = Product | Transaction | null;
 import { MdDashboard, MdSettings } from "react-icons/md";
 import { FaBox, FaBoxes, FaClipboardList, FaCashRegister } from "react-icons/fa";
 import { GrTransaction } from "react-icons/gr";
-import { FaHandshake, FaUserGroup, FaArrowRightArrowLeft, FaTag } from "react-icons/fa6";
+import { FaHandshake, FaUserGroup, FaArrowRightArrowLeft, FaTag, FaWallet } from "react-icons/fa6";
 
 export type ActiveViewProps =
   | "dashboard"
@@ -48,6 +49,7 @@ export type ActiveViewProps =
   | "orders"
   | "cash-closing"
   | "pricing"
+  | "organize-places"
   | "customer-migration"
   | "system-settings";
 
@@ -68,6 +70,7 @@ const VIEW_HASHES: Partial<Record<ActiveViewProps, string>> = {
   orders: "#/pedidos",
   "cash-closing": "#/fechamento",
   pricing: "#/precificacao",
+  "organize-places": "#/organizar-lugares",
   "customer-migration": "#/migrar-fiados",
   "system-settings": "#/configuracoes",
 };
@@ -271,6 +274,13 @@ const Dashboard: React.FC = () => {
       group: "Finanças",
       onClick: () => navigate("pricing"),
     },
+    {
+      id: "organize-places",
+      label: "Organizar lugares",
+      icon: <FaWallet />,
+      group: "Finanças",
+      onClick: () => navigate("organize-places"),
+    },
     ...(hasLegacyFiados
       ? [
           {
@@ -338,6 +348,13 @@ const Dashboard: React.FC = () => {
               setActiveView("orders");
             }}
             onOpenSettings={() => setActiveView("system-settings")}
+          />
+        );
+      case "organize-places":
+        return (
+          <OrganizePlacesPage
+            handleActiveView={handleActiveView}
+            onOpenOrder={openOrder}
           />
         );
       case "cash-closing":

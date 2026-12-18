@@ -10,6 +10,7 @@ import type { CreditPayment } from "../entities/CreditPayment";
 import type { OrderPayment } from "../entities/OrderPayment";
 import type { MoneyTransfer } from "../entities/MoneyTransfer";
 import type { PaymentMethod, Transaction } from "../entities/Transaction";
+import { effectivePlaceOf } from "./moneyPlaces";
 
 /**
  * Fechamento de caixa diário e trava do dia.
@@ -158,10 +159,21 @@ export function computeDaySummary(
   assertCivilDate(dateCivil, "data do fechamento");
   const totals = emptyTotals();
 
-  const addInflow = (method: CashMethod, source: CashSource, cents: number) => {
+  // O esperado na gaveta segue o lugar efetivo (classificação manual
+  // manda): organizar um lançamento antigo para a Gaveta faz o
+  // esperado do dia aberto enxergá-lo. Os totais por forma de
+  // pagamento não mudam — classificar não muda valor nem forma.
+  let gavetaNetCents = 0;
+  const addInflow = (
+    method: CashMethod,
+    source: CashSource,
+    cents: number,
+    place: ReturnType<typeof effectivePlaceOf>
+  ) => {
     totals.inflowByMethod[method] += cents;
     totals.inflowBySource[source] += cents;
     totals.inflowByMethodSource[method][source] += cents;
+    if (place === "gaveta") gavetaNetCents += cents;
   };
 
   for (const t of entries.transactions) {
@@ -169,13 +181,14 @@ export function computeDaySummary(
     if (t.type === "adjustment") continue;
     totals.entriesCount += 1;
     if (t.type === "sale") {
-      addInflow(toCashMethod(t.paymentMethod), "vendas", t.valueCents);
+      addInflow(toCashMethod(t.paymentMethod), "vendas", t.valueCents, effectivePlaceOf(t));
     } else if (t.type === "service") {
-      addInflow(toCashMethod(t.paymentMethod), "servicos", t.valueCents);
+      addInflow(toCashMethod(t.paymentMethod), "servicos", t.valueCents, effectivePlaceOf(t));
     } else if (t.type === "aporte") {
-      addInflow(toCashMethod(t.paymentMethod), "aportes", t.valueCents);
+      addInflow(toCashMethod(t.paymentMethod), "aportes", t.valueCents, effectivePlaceOf(t));
     } else if (t.type === "purchase" || t.type === "payment") {
       totals.outflowByMethod[toCashMethod(t.paymentMethod)] += t.valueCents;
+      if (effectivePlaceOf(t) === "gaveta") gavetaNetCents -= t.valueCents;
     } else if (t.isCredit) {
       totals.fiadoSoldCents += t.valueCents;
       totals.fiadoSoldCount += 1;
@@ -188,7 +201,7 @@ export function computeDaySummary(
   for (const payment of activeCreditPayments) {
     if (payment.dateCivil === dateCivil) {
       totals.entriesCount += 1;
-      addInflow(toCashMethod(payment.paymentMethod), "fiados", payment.amountCents);
+      addInflow(toCashMethod(payment.paymentMethod), "fiados", payment.amountCents, effectivePlaceOf(payment));
     }
     for (const allocation of payment.allocations) {
       allocatedBySale.set(
@@ -204,7 +217,7 @@ export function computeDaySummary(
     const legacyPaid = t.paidAmountCents - (allocatedBySale.get(t.id) ?? 0);
     if (legacyPaid <= 0) continue;
     if (t.cashDateCivil === dateCivil) {
-      addInflow(toCashMethod(t.paymentMethod), "fiados", legacyPaid);
+      addInflow(toCashMethod(t.paymentMethod), "fiados", legacyPaid, effectivePlaceOf(t));
     }
   }
 
@@ -214,7 +227,8 @@ export function computeDaySummary(
     addInflow(
       toCashMethod(payment.paymentMethod),
       payment.isDeposit ? "pedidos_sinais" : "pedidos_saldos",
-      payment.amountCents
+      payment.amountCents,
+      effectivePlaceOf(payment)
     );
   }
 
@@ -245,7 +259,9 @@ export function computeDaySummary(
   totals.aportesCents = totals.inflowBySource.aportes;
   totals.operationalInflowCents = totals.totalInflowCents - totals.aportesCents;
   totals.netCents = totals.totalInflowCents - totals.totalOutflowCents;
-  totals.expectedCashCents = totals.netByMethod.dinheiro + gavetaTransferNet;
+  // Sem classificação manual, gavetaNetCents é exatamente o líquido
+  // em dinheiro de sempre (dinheiro → Gaveta).
+  totals.expectedCashCents = gavetaNetCents + gavetaTransferNet;
   return totals;
 }
 

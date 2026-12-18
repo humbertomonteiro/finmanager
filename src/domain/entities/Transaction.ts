@@ -6,6 +6,7 @@ import {
   todayCivilDate,
 } from "../civilDate";
 import { calculateMarkupCents, legacyMoneyToCents } from "../money";
+import { isMoneyPlace, type MoneyPlace } from "./MoneyTransfer";
 
 export type TransactionType =
   | "sale"
@@ -101,6 +102,13 @@ export interface TransactionProps {
   date: string;
   updatedAt?: Date;
   paymentMethod: PaymentMethod;
+  /**
+   * Lugar do dinheiro classificado à mão (tela "Organizar lugares").
+   * Quando existe, manda sobre o lugar derivado da forma de pagamento.
+   */
+  moneyPlace?: MoneyPlace;
+  /** Quando o lugar foi classificado à mão. */
+  placeAssignedAt?: Date;
   /** Custo opcional do serviço (material etc.), em centavos. */
   serviceCostCents?: number;
   // Campos para venda fiado
@@ -137,6 +145,8 @@ export interface TransactionInput {
   date?: Date | string;
   updatedAt?: Date | string;
   paymentMethod?: PaymentMethod | string;
+  moneyPlace?: MoneyPlace | string;
+  placeAssignedAt?: Date | string;
   serviceCostCents?: number;
   serviceCost?: number;
   customerName?: string;
@@ -307,6 +317,20 @@ export class Transaction {
           : normalizedMethod
       : normalizedMethod;
 
+    const moneyPlace = isMoneyPlace(input.moneyPlace)
+      ? input.moneyPlace
+      : undefined;
+    const placeAssignedAtRaw =
+      input.placeAssignedAt instanceof Date
+        ? input.placeAssignedAt
+        : input.placeAssignedAt
+          ? new Date(input.placeAssignedAt)
+          : undefined;
+    const placeAssignedAt =
+      moneyPlace && placeAssignedAtRaw && !Number.isNaN(placeAssignedAtRaw.getTime())
+        ? placeAssignedAtRaw
+        : undefined;
+
     this.props = {
       id: input.id,
       userId: input.userId,
@@ -324,6 +348,8 @@ export class Transaction {
             ? new Date(input.updatedAt)
             : new Date(),
       paymentMethod,
+      ...(moneyPlace ? { moneyPlace } : {}),
+      ...(placeAssignedAt ? { placeAssignedAt } : {}),
       serviceCostCents:
         typeof input.serviceCostCents === "number"
           ? input.serviceCostCents
@@ -518,6 +544,32 @@ export class Transaction {
   get paymentMethod() {
     return this.props.paymentMethod;
   }
+  /** Lugar classificado à mão, quando houver (manda sobre a forma). */
+  get moneyPlace() {
+    return this.props.moneyPlace;
+  }
+  get placeAssignedAt() {
+    return this.props.placeAssignedAt;
+  }
+
+  /**
+   * Classifica (ou limpa) o lugar do dinheiro sem mexer em valor, data
+   * nem forma de pagamento — é a correção de classificação da tela
+   * "Organizar lugares".
+   */
+  public assignMoneyPlace(place: MoneyPlace | undefined, at = new Date()) {
+    if (place === undefined) {
+      delete this.props.moneyPlace;
+      delete this.props.placeAssignedAt;
+    } else {
+      if (!isMoneyPlace(place)) {
+        throw new Error("Lugar do dinheiro inválido.");
+      }
+      this.props.moneyPlace = place;
+      this.props.placeAssignedAt = at;
+    }
+    this.props.updatedAt = at;
+  }
   get serviceCostCents() {
     return this.props.serviceCostCents;
   }
@@ -599,6 +651,10 @@ export class Transaction {
     this.props.paidAt = paidCivil;
     this.props.lastPaymentAt = paidCivil;
     this.props.paymentMethod = paymentMethod;
+    // A forma agora é conhecida e define o lugar: a classificação
+    // manual antiga (feita sobre o recebido legado) sai de cena.
+    delete this.props.moneyPlace;
+    delete this.props.placeAssignedAt;
     this.props.updatedAt = new Date();
   }
 
@@ -664,6 +720,14 @@ export function mergeTransactionEdit(
         ? "fiado"
         : edited.paymentMethod;
 
+  // A classificação manual do lugar sobrevive à edição — exceto quando
+  // a edição informa uma forma conhecida (Pix/dinheiro/cartão), que
+  // passa a definir o lugar sozinha.
+  const methodDefinesPlace =
+    paymentMethod === "pix" ||
+    paymentMethod === "dinheiro" ||
+    paymentMethod === "cartao";
+
   return new Transaction({
     ...editedDto,
     id: original.id,
@@ -672,6 +736,8 @@ export function mergeTransactionEdit(
     date: edited.dateCivil,
     dueDate: edited.dueDateCivil,
     paymentMethod,
+    moneyPlace: methodDefinesPlace ? undefined : original.moneyPlace,
+    placeAssignedAt: methodDefinesPlace ? undefined : original.placeAssignedAt,
     isPaid: stillFullyPaid,
     paidAt: stillFullyPaid ? original.paidAtCivil ?? original.lastPaymentAtCivil : undefined,
     paidAmountCents,
