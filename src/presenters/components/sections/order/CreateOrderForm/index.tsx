@@ -17,6 +17,7 @@ import {
 } from "../../../../../domain/money";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { CustomerSearchInput } from "../../customer/CustomerSearchInput";
+import { DateField } from "../../../shared/DateField";
 import { rankRecentCustomerIds } from "../../../../../domain/services/customerSearch";
 import styles from "./createOrderForm.module.css";
 
@@ -362,11 +363,10 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
             <label className="fm-field-label" htmlFor="order-delivery">
               Entregar até
             </label>
-            <input
+            <DateField
               id="order-delivery"
-              type="date"
               value={deliveryDate}
-              onChange={(e) => setDeliveryDate(e.target.value)}
+              onChange={setDeliveryDate}
               required
             />
           </div>
@@ -426,12 +426,11 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
                   <label className="fm-field-label" htmlFor="order-deposit-date">
                     Data do recebimento
                   </label>
-                  <input
+                  <DateField
                     id="order-deposit-date"
-                    type="date"
                     value={depositDate}
                     max={today}
-                    onChange={(e) => setDepositDate(e.target.value)}
+                    onChange={setDepositDate}
                     required
                   />
                 </div>

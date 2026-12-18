@@ -50,6 +50,7 @@ import { shareReceiptImage } from "../../../../../infrastructure/receipt/receipt
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { formatCount } from "../../../../../utils/formatNumber";
 import { EmptyState } from "../../../shared/EmptyState";
+import { DateField } from "../../../shared/DateField";
 import styles from "./creditSalesList.module.css";
 import { FaWhatsapp } from "react-icons/fa6";
 
@@ -124,6 +125,7 @@ export const CreditSalesList: React.FC = () => {
   const [receiptPayment, setReceiptPayment] = useState<CreditPayment | null>(null);
   const [dueEdits, setDueEdits] = useState<Record<string, string>>({});
   const [editingDueId, setEditingDueId] = useState<string | null>(null);
+  const [dueDateValid, setDueDateValid] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
 
@@ -310,6 +312,7 @@ export const CreditSalesList: React.FC = () => {
   };
 
   const handleSaveDueDate = async (saleId: string) => {
+    if (!dueDateValid) return;
     const due = dueEdits[saleId];
     if (!due) return;
     const sale = transactions.find((t) => t.id === saleId);
@@ -320,6 +323,7 @@ export const CreditSalesList: React.FC = () => {
         return next;
       });
       setEditingDueId(null);
+      setDueDateValid(true);
       setFeedback({ message: "Vencimento atualizado.", ok: true });
     };
     if (sale && isLocked(sale.dateCivil)) {
@@ -710,12 +714,11 @@ export const CreditSalesList: React.FC = () => {
                             <label className="fm-field-label" htmlFor={`pay-date-${group.key}`}>
                               Data do recebimento
                             </label>
-                            <input
+                            <DateField
                               id={`pay-date-${group.key}`}
-                              type="date"
                               value={paymentDate}
                               max={today}
-                              onChange={(e) => setPaymentDate(e.target.value)}
+                              onChange={setPaymentDate}
                               required
                             />
                           </div>
@@ -818,24 +821,25 @@ export const CreditSalesList: React.FC = () => {
                                   <label className="fm-field-label" htmlFor={`due-${sale.id}`}>
                                     Novo vencimento
                                   </label>
-                                  <input
+                                  <DateField
                                     id={`due-${sale.id}`}
-                                    type="date"
                                     value={dueValue}
                                     min={sale.dateCivil}
-                                    onChange={(e) =>
+                                    onChange={(value) =>
                                       setDueEdits((prev) => ({
                                         ...prev,
-                                        [sale.id!]: e.target.value,
+                                        [sale.id!]: value,
                                       }))
                                     }
+                                    onValidityChange={setDueDateValid}
+                                    required
                                   />
                                 </div>
                                 <div className="fm-actions">
                                   <button
                                     type="button"
                                     className="fm-btn fm-btn-primary fm-btn-sm"
-                                    disabled={!dueChanged || busy === `due-${sale.id}`}
+                                    disabled={!dueChanged || !dueDateValid || busy === `due-${sale.id}`}
                                     onClick={() => handleSaveDueDate(sale.id!)}
                                   >
                                     Salvar vencimento
@@ -845,6 +849,7 @@ export const CreditSalesList: React.FC = () => {
                                     className="fm-btn fm-btn-ghost fm-btn-sm"
                                     onClick={() => {
                                       setEditingDueId(null);
+                                      setDueDateValid(true);
                                       setDueEdits((prev) => {
                                         const next = { ...prev };
                                         delete next[sale.id!];
@@ -860,7 +865,10 @@ export const CreditSalesList: React.FC = () => {
                               <button
                                 type="button"
                                 className="fm-btn fm-btn-secondary fm-btn-sm"
-                                onClick={() => setEditingDueId(sale.id!)}
+                                onClick={() => {
+                                  setDueDateValid(true);
+                                  setEditingDueId(sale.id!);
+                                }}
                               >
                                 Editar vencimento
                               </button>

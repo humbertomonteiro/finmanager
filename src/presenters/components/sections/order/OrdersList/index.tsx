@@ -50,6 +50,7 @@ import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { formatCount } from "../../../../../utils/formatNumber";
 import { CreateOrderForm, type OrderFormPrefill } from "../CreateOrderForm";
 import { EmptyState } from "../../../shared/EmptyState";
+import { DateField } from "../../../shared/DateField";
 import styles from "./ordersList.module.css";
 import { FaWhatsapp } from "react-icons/fa6";
 
@@ -831,12 +832,11 @@ export const OrdersList: React.FC = () => {
                             <label className="fm-field-label" htmlFor={`pay-date-${order.id}`}>
                               Data do recebimento
                             </label>
-                            <input
+                            <DateField
                               id={`pay-date-${order.id}`}
-                              type="date"
                               value={paymentDate}
                               max={today}
-                              onChange={(e) => setPaymentDate(e.target.value)}
+                              onChange={setPaymentDate}
                               required
                             />
                           </div>
