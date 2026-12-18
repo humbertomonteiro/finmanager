@@ -358,3 +358,26 @@
 .debtorRow:hover {
   background: var(--surface-2);
 }
+
+.transferForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: var(--s-4);
+}
+
+.transferRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-3);
+}
+
+@media (max-width: 480px) {
+  .transferRow {
+    grid-template-columns: 1fr;
+  }
+}

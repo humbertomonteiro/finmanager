@@ -7,6 +7,7 @@ import { TransactionProvider } from "../../presenters/contexts/TransactionContex
 import { CustomerProvider } from "../../presenters/contexts/CustomerContext";
 import { SettingsProvider } from "../../presenters/contexts/SettingsContext";
 import { OrderProvider } from "../../presenters/contexts/OrderContext";
+import { MoneyPlacesProvider } from "../../presenters/contexts/MoneyPlacesContext";
 import { ClosingProvider } from "../../presenters/contexts/ClosingContext";
 
 const Splash = () => (
@@ -43,10 +44,12 @@ export default function RoutesApp() {
       <ProductProvider key={`pr-${user.uid}`}>
         <CustomerProvider key={`cu-${user.uid}`}>
         <OrderProvider key={`or-${user.uid}`}>
+        <MoneyPlacesProvider key={`mp-${user.uid}`}>
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="*" element={<Dashboard />} />
           </Routes>
+        </MoneyPlacesProvider>
         </OrderProvider>
         </CustomerProvider>
       </ProductProvider>

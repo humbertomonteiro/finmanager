@@ -95,6 +95,7 @@ const Dashboard: React.FC = () => {
     costPriceCents: number;
     salePriceCents: number;
   } | null>(null);
+  const [focusOrderId, setFocusOrderId] = useState<string | null>(null);
   const syncingHash = useRef(false);
 
   const { transactions, creditPayments } = useTransaction();
@@ -153,6 +154,11 @@ const Dashboard: React.FC = () => {
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  const openOrder = useCallback((orderId: string) => {
+    setFocusOrderId(orderId);
+    setActiveView("orders");
   }, []);
 
   const handleActiveView = useCallback((view: ActiveViewProps, data?: EditingData) => {
@@ -288,10 +294,16 @@ const Dashboard: React.FC = () => {
   const renderMainContent = () => {
     switch (activeView) {
       case "dashboard":
-        return <DashboardContent handleActiveView={handleActiveView} />;
+        return (
+          <DashboardContent handleActiveView={handleActiveView} onOpenOrder={openOrder} />
+        );
       case "transactions":
         return (
-          <TransactionContent handleActiveView={handleActiveView} showAll />
+          <TransactionContent
+            handleActiveView={handleActiveView}
+            onOpenOrder={openOrder}
+            showAll
+          />
         );
       case "products":
         return <ProductContent handleActiveView={handleActiveView} />;
@@ -308,6 +320,8 @@ const Dashboard: React.FC = () => {
           <OrdersList
             externalPrefill={orderPrefill}
             onExternalPrefillConsumed={() => setOrderPrefill(null)}
+            focusOrderId={focusOrderId}
+            onFocusConsumed={() => setFocusOrderId(null)}
           />
         );
       case "pricing":

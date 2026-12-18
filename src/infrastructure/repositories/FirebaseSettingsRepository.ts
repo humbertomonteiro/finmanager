@@ -47,6 +47,10 @@ export function shopSettingsFromFirestore(
         typeof data.cardFeePercentage === "number"
           ? data.cardFeePercentage
           : undefined,
+      cardSettlementDays:
+        typeof data.cardSettlementDays === "number"
+          ? data.cardSettlementDays
+          : undefined,
       taxPercentage:
         typeof data.taxPercentage === "number" ? data.taxPercentage : undefined,
       updatedAt: parseDateValue(data.updatedAt),
@@ -72,6 +76,7 @@ export function shopSettingsToFirestore(
     monthlyFixedCostsCents: settings.monthlyFixedCostsCents,
     averageMonthlyRevenueCents: settings.averageMonthlyRevenueCents,
     cardFeePercentage: settings.cardFeePercentage,
+    cardSettlementDays: settings.cardSettlementDays,
     taxPercentage: settings.taxPercentage,
     updatedAt: new Date().toISOString(),
   };

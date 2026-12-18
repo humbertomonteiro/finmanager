@@ -15,6 +15,10 @@ import {
 } from "../../domain/entities/GraphicOrder";
 import { OrderPayment } from "../../domain/entities/OrderPayment";
 import {
+  MoneyTransfer,
+  isMoneyPlace,
+} from "../../domain/entities/MoneyTransfer";
+import {
   CashClosing,
   type CashClosingCorrectionSummary,
 } from "../../domain/entities/CashClosing";
@@ -448,6 +452,68 @@ export function orderPaymentToFirestore(
   return payload;
 }
 
+// ── Movimentações entre lugares ───────────────────────────────────────────
+
+export function moneyTransferFromFirestore(
+  data: Record<string, unknown>,
+  id: string
+): MoneyTransfer {
+  const kind =
+    data.kind === "deposito" || data.kind === "liquidacao"
+      ? data.kind
+      : "transferencia";
+  return new MoneyTransfer({
+    id,
+    userId: typeof data.userId === "string" ? data.userId : undefined,
+    kind,
+    fromPlace: isMoneyPlace(data.fromPlace) ? data.fromPlace : "gaveta",
+    toPlace: isMoneyPlace(data.toPlace) ? data.toPlace : "conta",
+    amountCents: typeof data.amountCents === "number" ? data.amountCents : 0,
+    feeCents: typeof data.feeCents === "number" ? data.feeCents : 0,
+    date: typeof data.date === "string" ? data.date : "",
+    note: typeof data.note === "string" ? data.note : undefined,
+    sourceKind:
+      data.sourceKind === "transaction" ||
+      data.sourceKind === "creditPayment" ||
+      data.sourceKind === "orderPayment"
+        ? data.sourceKind
+        : undefined,
+    sourceId: typeof data.sourceId === "string" ? data.sourceId : undefined,
+    status: data.status === "reversed" ? "reversed" : "active",
+    createdAt: parseDateValue(data.createdAt),
+    updatedAt: parseDateValue(data.updatedAt),
+    reversedAt:
+      data.reversedAt !== undefined ? parseDateValue(data.reversedAt) : undefined,
+  });
+}
+
+export function moneyTransferToFirestore(
+  transfer: MoneyTransfer,
+  uid: string,
+  lockMeta?: LockWriteMeta
+): Record<string, unknown> {
+  const dto = transfer.toDTO();
+  const payload: Record<string, unknown> = {
+    userId: uid,
+    kind: dto.kind,
+    fromPlace: dto.fromPlace,
+    toPlace: dto.toPlace,
+    amountCents: dto.amountCents,
+    feeCents: dto.feeCents,
+    date: dto.date,
+    status: dto.status,
+    createdAt: dto.createdAt ? dto.createdAt.toISOString() : new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  if (dto.note !== undefined) payload.note = dto.note;
+  if (dto.sourceKind !== undefined) payload.sourceKind = dto.sourceKind;
+  if (dto.sourceId !== undefined) payload.sourceId = dto.sourceId;
+  if (dto.reversedAt !== undefined) payload.reversedAt = dto.reversedAt.toISOString();
+  applyLockMeta(payload, lockMeta);
+  assertNoUndefined(payload, "moneyTransfer");
+  return payload;
+}
+
 // ── Fechamento de caixa ───────────────────────────────────────────────────
 
 /** ID determinístico do fechamento: um por dia e por conta. */
@@ -542,6 +608,18 @@ export function cashClosingFromFirestore(
       typeof data.countedCashCents === "number" ? data.countedCashCents : 0,
     differenceCents:
       typeof data.differenceCents === "number" ? data.differenceCents : 0,
+    accountExpectedCents:
+      typeof data.accountExpectedCents === "number"
+        ? data.accountExpectedCents
+        : undefined,
+    countedAccountCents:
+      typeof data.countedAccountCents === "number"
+        ? data.countedAccountCents
+        : undefined,
+    accountDifferenceCents:
+      typeof data.accountDifferenceCents === "number"
+        ? data.accountDifferenceCents
+        : undefined,
     note: typeof data.note === "string" ? data.note : undefined,
     closedAt: typeof data.closedAt === "string" ? data.closedAt : "",
     corrected: data.corrected === true,
@@ -572,6 +650,15 @@ export function cashClosingToFirestore(
     expectedCashCents: dto.totals.expectedCashCents,
     countedCashCents: dto.countedCashCents,
     differenceCents: dto.differenceCents,
+    ...(dto.accountExpectedCents !== undefined
+      ? { accountExpectedCents: dto.accountExpectedCents }
+      : {}),
+    ...(dto.countedAccountCents !== undefined
+      ? { countedAccountCents: dto.countedAccountCents }
+      : {}),
+    ...(dto.accountDifferenceCents !== undefined
+      ? { accountDifferenceCents: dto.accountDifferenceCents }
+      : {}),
     closedAt: dto.closedAt,
     corrected: dto.corrected,
     correctionIds: [...dto.correctionIds],

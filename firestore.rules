@@ -345,6 +345,10 @@ service cloud.firestore {
             || (data.cardFeePercentage is number
                 && data.cardFeePercentage >= 0
                 && data.cardFeePercentage <= 30))
+        && (!('cardSettlementDays' in data) || data.cardSettlementDays == null
+            || (data.cardSettlementDays is int
+                && data.cardSettlementDays >= 0
+                && data.cardSettlementDays <= 60))
         && (!('taxPercentage' in data) || data.taxPercentage == null
             || (data.taxPercentage is number
                 && data.taxPercentage >= 0
@@ -415,6 +419,34 @@ service cloud.firestore {
         && validLockMeta(data);
     }
 
+    function validMoneyTransfer(data) {
+      // Movimentação entre lugares do dinheiro (depósito, liquidação da
+      // maquininha, transferência): não é venda nova; a taxa só existe
+      // na liquidação e o bruto é líquido + taxa.
+      return data.kind in ['deposito', 'liquidacao', 'transferencia']
+        && data.fromPlace in ['gaveta', 'conta', 'maquininha']
+        && data.toPlace in ['gaveta', 'conta', 'maquininha']
+        && data.fromPlace != data.toPlace
+        && data.amountCents is int
+        && data.amountCents > 0
+        && data.amountCents < 10000000000
+        && data.feeCents is int
+        && data.feeCents >= 0
+        && data.feeCents < 10000000000
+        && (data.kind == 'liquidacao' || data.feeCents == 0)
+        && civilDate(data.date)
+        && data.status in ['active', 'reversed']
+        && optShortString(data, 'note', 500)
+        && (!('sourceKind' in data)
+            || data.sourceKind in ['transaction', 'creditPayment', 'orderPayment'])
+        && optShortString(data, 'sourceId', 200)
+        && (!('createdAt' in data) || dateLike(data.createdAt))
+        && (!('updatedAt' in data) || dateLike(data.updatedAt))
+        && (!('reversedAt' in data) || data.reversedAt == null
+            || dateLike(data.reversedAt))
+        && validLockMeta(data);
+    }
+
     function validClosing(data) {
       // Fechamento de um dia: a aritmética contado − esperado =
       // diferença é conferida aqui; diferença sem observação não passa.
@@ -425,10 +457,20 @@ service cloud.firestore {
         && data.expectedCashCents is int
         && data.differenceCents is int
         && data.differenceCents == data.countedCashCents - data.expectedCashCents
+        && (!('accountExpectedCents' in data) || data.accountExpectedCents is int)
+        && (!('countedAccountCents' in data)
+            || (data.countedAccountCents is int
+                && data.countedAccountCents >= 0
+                && data.countedAccountCents < 10000000000
+                && data.accountDifferenceCents is int
+                && data.accountDifferenceCents
+                    == data.countedAccountCents
+                        - data.get('accountExpectedCents', 0)))
         && data.totals is map
         && data.totals.expectedCashCents == data.expectedCashCents
         && data.totals.netCents is int
-        && (data.differenceCents == 0
+        && ((data.differenceCents == 0
+              && data.get('accountDifferenceCents', 0) == 0)
             || data.corrections.size() > 0
             || (data.get('note', '') is string
                 && data.get('note', '').size() >= 3))
@@ -567,6 +609,22 @@ service cloud.firestore {
             || correctionCovers(
                 request.resource.data.get('cashClosingCorrectionId', ''), docId));
       allow update: if ownerUpdate() && validOrderPayment(request.resource.data)
+        && ((!isLockedDate(resource.data.date)
+              && !isLockedDate(request.resource.data.date))
+            || correctionCovers(
+                request.resource.data.get('cashClosingCorrectionId', ''), docId));
+      allow delete: if isOwnerData(resource.data)
+        && (!isLockedDate(resource.data.date)
+            || correctionDeleteCovers(docId));
+    }
+
+    match /moneyTransfers/{docId} {
+      allow get, list: if isOwnerData(resource.data);
+      allow create: if validNewOwner() && validMoneyTransfer(request.resource.data)
+        && (!isLockedDate(request.resource.data.date)
+            || correctionCovers(
+                request.resource.data.get('cashClosingCorrectionId', ''), docId));
+      allow update: if ownerUpdate() && validMoneyTransfer(request.resource.data)
         && ((!isLockedDate(resource.data.date)
               && !isLockedDate(request.resource.data.date))
             || correctionCovers(

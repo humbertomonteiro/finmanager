@@ -28,6 +28,7 @@ import {
   cashClosingFromFirestore,
   cashClosingToFirestore,
   creditPaymentFromFirestore,
+  moneyTransferFromFirestore,
   orderPaymentFromFirestore,
   transactionFromFirestore,
 } from "./moneyMapping";
@@ -73,11 +74,13 @@ export async function loadLockState(uid: string): Promise<LockState> {
 }
 
 export async function loadCashEntries(uid: string): Promise<CashEntries> {
-  const [transactions, creditPayments, orderPayments] = await Promise.all([
-    getDocs(query(collection(db, "transactions"), where("userId", "==", uid))),
-    getDocs(query(collection(db, "creditPayments"), where("userId", "==", uid))),
-    getDocs(query(collection(db, "orderPayments"), where("userId", "==", uid))),
-  ]);
+  const [transactions, creditPayments, orderPayments, moneyTransfers] =
+    await Promise.all([
+      getDocs(query(collection(db, "transactions"), where("userId", "==", uid))),
+      getDocs(query(collection(db, "creditPayments"), where("userId", "==", uid))),
+      getDocs(query(collection(db, "orderPayments"), where("userId", "==", uid))),
+      getDocs(query(collection(db, "moneyTransfers"), where("userId", "==", uid))),
+    ]);
   return {
     transactions: transactions.docs.map((d) =>
       transactionFromFirestore(d.data(), d.id)
@@ -87,6 +90,9 @@ export async function loadCashEntries(uid: string): Promise<CashEntries> {
     ),
     orderPayments: orderPayments.docs.map((d) =>
       orderPaymentFromFirestore(d.data(), d.id)
+    ),
+    moneyTransfers: moneyTransfers.docs.map((d) =>
+      moneyTransferFromFirestore(d.data(), d.id)
     ),
   };
 }

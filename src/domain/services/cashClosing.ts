@@ -8,6 +8,7 @@ import { formatMoneyCents } from "../money";
 import type { CashClosing, CashClosingChange } from "../entities/CashClosing";
 import type { CreditPayment } from "../entities/CreditPayment";
 import type { OrderPayment } from "../entities/OrderPayment";
+import type { MoneyTransfer } from "../entities/MoneyTransfer";
 import type { PaymentMethod, Transaction } from "../entities/Transaction";
 
 /**
@@ -95,6 +96,8 @@ export interface CashEntries {
   transactions: Transaction[];
   creditPayments: CreditPayment[];
   orderPayments: OrderPayment[];
+  /** Movimentações entre lugares (depósitos/liquidações). */
+  moneyTransfers?: MoneyTransfer[];
 }
 
 function emptyMethodRecord(): Record<CashMethod, number> {
@@ -221,10 +224,28 @@ export function computeDaySummary(
     totals.totalInflowCents += totals.inflowByMethod[method];
     totals.totalOutflowCents += totals.outflowByMethod[method];
   }
+  // Transferências do dia mexem na gaveta física: depósito sai do
+  // esperado, transferência para a gaveta entra. Sem transferências
+  // (dias antigos), o esperado é exatamente o de sempre.
+  let gavetaTransferNet = 0;
+  for (const transfer of entries.moneyTransfers ?? []) {
+    if (!transfer.isActive || transfer.dateCivil !== dateCivil) continue;
+    totals.entriesCount += 1;
+    if (transfer.fromPlace === "gaveta") gavetaTransferNet -= transfer.grossCents;
+    if (transfer.toPlace === "gaveta") gavetaTransferNet += transfer.amountCents;
+    // A taxa da maquininha é dinheiro que nunca chega: entra como
+    // saída do cartão para o líquido do dia bater com o saldo real.
+    if (transfer.feeCents > 0) {
+      totals.outflowByMethod.cartao += transfer.feeCents;
+      totals.netByMethod.cartao -= transfer.feeCents;
+      totals.totalOutflowCents += transfer.feeCents;
+    }
+  }
+
   totals.aportesCents = totals.inflowBySource.aportes;
   totals.operationalInflowCents = totals.totalInflowCents - totals.aportesCents;
   totals.netCents = totals.totalInflowCents - totals.totalOutflowCents;
-  totals.expectedCashCents = totals.netByMethod.dinheiro;
+  totals.expectedCashCents = totals.netByMethod.dinheiro + gavetaTransferNet;
   return totals;
 }
 
@@ -241,6 +262,9 @@ export function entriesForDate(
     orderPayments: entries.orderPayments.filter(
       (p) => p.dateCivil === dateCivil
     ),
+    moneyTransfers: (entries.moneyTransfers ?? []).filter(
+      (t) => t.dateCivil === dateCivil
+    ),
   };
 }
 
@@ -255,6 +279,9 @@ export function entryDatesOf(entries: CashEntries): Set<string> {
   }
   for (const p of entries.orderPayments) {
     if (p.isActive) dates.add(p.dateCivil);
+  }
+  for (const t of entries.moneyTransfers ?? []) {
+    if (t.isActive) dates.add(t.dateCivil);
   }
   return dates;
 }
@@ -485,6 +512,17 @@ export function withOrderPaymentChange(
   const orderPayments = entries.orderPayments.filter((p) => p.id !== id);
   if (after) orderPayments.push(after);
   return { ...entries, orderPayments };
+}
+
+export function withMoneyTransferChange(
+  entries: CashEntries,
+  after: MoneyTransfer | null,
+  removedId?: string
+): CashEntries {
+  const id = after?.id ?? removedId;
+  const moneyTransfers = (entries.moneyTransfers ?? []).filter((t) => t.id !== id);
+  if (after) moneyTransfers.push(after);
+  return { ...entries, moneyTransfers };
 }
 
 export function withTransactionChanges(

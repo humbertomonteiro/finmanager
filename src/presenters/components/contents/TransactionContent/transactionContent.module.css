@@ -8,6 +8,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  padding: var(--s-4);
 }
 
 .searchBox {
@@ -31,23 +35,68 @@
   gap: var(--s-5);
 }
 
+/* Bloco do dia: fundo próprio separando cada dia do extrato. */
+.dayBlock {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  overflow: hidden;
+}
+
+.dayBlock :global(.fm-list) {
+  border: none;
+  border-radius: 0;
+}
+
 .dayHead {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--s-3);
-  padding: 0 var(--s-1) var(--s-2);
+  width: 100%;
+  min-height: 52px;
+  padding: var(--s-3) var(--s-4);
+  background: var(--surface-2);
+  color: var(--text-1);
+  text-align: left;
+  cursor: pointer;
 }
 
 .dayLabel {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 700;
-  color: var(--text-2);
+  color: var(--text-1);
   text-transform: capitalize;
 }
 
+.dayHeadSide {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+@media (max-width: 480px) {
+  .dayHead {
+    padding: var(--s-3);
+  }
+  .dayLabel {
+    font-size: 15px;
+  }
+  .dayFiado {
+    font-size: 12px;
+  }
+}
+
+.dayFiado {
+  font-size: 13px;
+  color: var(--amber);
+  font-variant-numeric: tabular-nums;
+}
+
 .dayTotal {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -57,4 +106,27 @@
 }
 .dayNegative {
   color: var(--red);
+}
+
+.chevron {
+  display: inline-flex;
+  color: var(--text-2);
+  transition: transform 160ms ease;
+}
+
+.chevronOpen {
+  transform: rotate(180deg);
+}
+
+.entryMain {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: transparent;
+  color: var(--text-1);
+  cursor: pointer;
+  padding: 0;
 }

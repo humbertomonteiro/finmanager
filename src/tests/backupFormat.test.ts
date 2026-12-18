@@ -28,6 +28,7 @@ const sample = () =>
         { id: "corr1", data: { reason: "contagem errada", closingDate: "2026-12-14" } },
       ],
       cashClosingLocks: [{ id: "uid1", data: { lockedThrough: "2026-12-14" } }],
+      moneyTransfers: [],
     },
     new Date("2026-12-14T12:00:00Z")
   );
@@ -37,7 +38,7 @@ describe("backupFormat", () => {
     const backup = sample();
     const parsed = parseBackup(JSON.stringify(backup));
     expect(parsed.app).toBe("finmanager");
-    expect(parsed.version).toBe(5);
+    expect(parsed.version).toBe(6);
     expect(backupCounts(parsed)).toEqual({
       products: 1,
       customers: 1,
@@ -51,6 +52,7 @@ describe("backupFormat", () => {
       cashClosings: 1,
       cashClosingCorrections: 1,
       cashClosingLocks: 1,
+      moneyTransfers: 0,
     });
   });
 

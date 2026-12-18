@@ -1,7 +1,18 @@
 // src/presenters/components/contents/TransactionContent/index.tsx
-// Lista de transações agrupada por dia, rolagem contínua e totais do filtro.
+// Extrato unificado: transações, recebimentos de fiado e pagamentos de
+// pedidos na mesma linha do tempo, agrupados por dia (recolhível) com
+// totais de caixa que batem com o fechamento.
 import { useState, useMemo } from "react";
 import { useTransaction } from "../../../contexts/TransactionContext";
+import { useOrders } from "../../../contexts/OrderContext";
+import { useMoneyPlaces } from "../../../contexts/MoneyPlacesContext";
+import { isLockedDayError } from "../../../../domain/services/cashClosing";
+import { PLACE_FILTERS, placeLabel, type PlaceFilter } from "../../../../domain/services/moneyPlaces";
+import {
+  CorrectionReasonModal,
+  type CorrectionModalRequest,
+} from "../../sections/closing/CorrectionReason";
+import { errorMessage } from "../../../../utils/errorMessage";
 import { ActiveViewProps, type EditingData } from "../../../pages/Dashboard";
 import {
   addDaysCivil,
@@ -11,9 +22,16 @@ import {
   type CivilPeriod,
 } from "../../../../domain/civilDate";
 import { normalizeNameKey } from "../../../../domain/services/fiado";
+import {
+  buildTimeline,
+  filterTimeline,
+  timelineTotals,
+  TIMELINE_FILTERS,
+  type TimelineEntry,
+  type TimelineFilter,
+} from "../../../../domain/services/timeline";
 import { formatCurrency } from "../../../../utils/formatCurrency";
 import { formatCount } from "../../../../utils/formatNumber";
-import type { Transaction } from "../../../../domain/entities/Transaction";
 import TransactionCard from "../../sections/transaction/TransactionCard";
 import Metrics from "../../sections/transaction/Metrics";
 import { EmptyState } from "../../shared/EmptyState";
@@ -21,38 +39,11 @@ import styles from "./transactionContent.module.css";
 
 interface TransactionContentProps {
   handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
+  onOpenOrder?: (orderId: string) => void;
   showAll?: boolean;
 }
 
-type GroupFilter = "all" | "in" | "out" | "credit";
-
-const GROUP_CHIPS: { id: GroupFilter; label: string }[] = [
-  { id: "all", label: "Todas" },
-  { id: "in", label: "Entradas" },
-  { id: "out", label: "Saídas" },
-  { id: "credit", label: "Fiado" },
-];
-
 const PAGE_SIZE = 200;
-
-function matchesGroup(t: Transaction, group: GroupFilter): boolean {
-  switch (group) {
-    case "in":
-      return t.type === "sale" || t.type === "service" || t.type === "aporte";
-    case "out":
-      return t.type === "purchase" || t.type === "payment";
-    case "credit":
-      return t.type === "credit_sale" || t.type === "credit_service";
-    default:
-      return true;
-  }
-}
-
-function signedCents(t: Transaction): number {
-  return t.type === "purchase" || t.type === "payment"
-    ? -t.valueCents
-    : t.valueCents;
-}
 
 function dayLabel(civil: string): string {
   const today = todayCivilDate();
@@ -67,17 +58,39 @@ function dayLabel(civil: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+const KIND_PILLS: Record<TimelineEntry["kind"], string> = {
+  venda: "fm-pill-green",
+  servico: "fm-pill-purple",
+  fiado: "fm-pill-amber",
+  fiado_recebido: "fm-pill-green",
+  pedido: "fm-pill-purple",
+  compra: "fm-pill-neutral",
+  pagamento: "fm-pill-neutral",
+  aporte: "fm-pill-accent",
+  ajuste: "fm-pill-neutral",
+  transferencia: "fm-pill-accent",
+};
+
 export default function TransactionContent({
   handleActiveView,
+  onOpenOrder,
   showAll = false,
 }: TransactionContentProps) {
-  const { transactions } = useTransaction();
+  const { transactions, creditPayments } = useTransaction();
+  const { orders, orderPayments } = useOrders();
+  const { moneyTransfers, reverseTransfer } = useMoneyPlaces();
+  const [placeFilter, setPlaceFilter] = useState<PlaceFilter>("todos");
+  const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
+  const [correctionModal, setCorrectionModal] =
+    useState<CorrectionModalRequest | null>(null);
 
   const [search, setSearch] = useState("");
-  const [groupFilter, setGroupFilter] = useState<GroupFilter>("all");
-  const [typeFilter, setTypeFilter] = useState("");
-  const [periodFilter, setPeriodFilter] = useState(showAll ? "all" : "month");
+  const [filter, setFilter] = useState<TimelineFilter>("tudo");
+  // Mesmo período inicial do Início ("Este mês"): os totais batem
+  // entre as telas sem ela precisar alinhar nada.
+  const [periodFilter, setPeriodFilter] = useState("month");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [closedDays, setClosedDays] = useState<Set<string>>(new Set());
 
   const period = useMemo<CivilPeriod>(() => {
     const today = todayCivilDate();
@@ -89,76 +102,109 @@ export default function TransactionContent({
     return {};
   }, [periodFilter]);
 
-  const displayed = useMemo(() => {
-    let list = [...transactions].sort((a, b) =>
-      b.dateCivil.localeCompare(a.dateCivil)
-    );
+  const timeline = useMemo(
+    () =>
+      buildTimeline(transactions, creditPayments, orderPayments, orders, moneyTransfers),
+    [transactions, creditPayments, orderPayments, orders, moneyTransfers]
+  );
 
+  const displayed = useMemo(() => {
+    let list = filterTimeline(timeline, filter, period, placeFilter);
     if (search.trim()) {
       const q = normalizeNameKey(search);
-      list = list.filter(
-        (t) =>
-          normalizeNameKey(t.description || "").includes(q) ||
-          normalizeNameKey(t.customerName || "").includes(q) ||
-          (t.items || []).some((i) => normalizeNameKey(i.name).includes(q))
-      );
+      list = list.filter((e) => normalizeNameKey(e.searchText).includes(q));
     }
-
-    if (typeFilter) {
-      list = list.filter((t) => t.type === typeFilter);
-    } else {
-      list = list.filter((t) => matchesGroup(t, groupFilter));
-    }
-
-    if (period.startCivil || period.endCivil) {
-      list = list.filter(
-        (t) =>
-          (!period.startCivil || t.dateCivil >= period.startCivil) &&
-          (!period.endCivil || t.dateCivil <= period.endCivil)
-      );
-    }
-
     return showAll ? list : list.slice(0, 5);
-  }, [transactions, search, groupFilter, typeFilter, period, showAll]);
+  }, [timeline, filter, period, placeFilter, search, showAll]);
 
-  const totals = useMemo(() => {
-    let inflow = 0;
-    let outflow = 0;
-    for (const t of displayed) {
-      const signed = signedCents(t);
-      if (signed >= 0) inflow += signed;
-      else outflow += -signed;
-    }
-    return { inflow, outflow };
-  }, [displayed]);
+  const totals = useMemo(() => timelineTotals(displayed), [displayed]);
 
   const grouped = useMemo(() => {
     const visible = showAll ? displayed.slice(0, visibleCount) : displayed;
-    const groups: { civil: string; items: Transaction[]; subtotal: number }[] = [];
-    for (const t of visible) {
+    const groups: {
+      civil: string;
+      items: TimelineEntry[];
+      cashBalance: number;
+      fiadoSold: number;
+    }[] = [];
+    for (const entry of visible) {
       const last = groups[groups.length - 1];
-      if (last && last.civil === t.dateCivil) {
-        last.items.push(t);
-        last.subtotal += signedCents(t);
+      const fiadoSold =
+        entry.kind === "fiado" ? entry.valueCents : 0;
+      if (last && last.civil === entry.dateCivil) {
+        last.items.push(entry);
+        last.cashBalance += entry.cashCents;
+        last.fiadoSold += fiadoSold;
       } else {
-        groups.push({ civil: t.dateCivil, items: [t], subtotal: signedCents(t) });
+        groups.push({
+          civil: entry.dateCivil,
+          items: [entry],
+          cashBalance: entry.cashCents,
+          fiadoSold,
+        });
       }
     }
     return groups;
   }, [displayed, visibleCount, showAll]);
 
   const hasActiveFilter =
-    search.trim() !== "" || groupFilter !== "all" || typeFilter !== "" || periodFilter !== "all";
+    search.trim() !== "" ||
+    filter !== "tudo" ||
+    placeFilter !== "todos" ||
+    periodFilter !== "all";
 
   const clearFilters = () => {
     setSearch("");
-    setGroupFilter("all");
-    setTypeFilter("");
+    setFilter("tudo");
+    setPlaceFilter("todos");
     setPeriodFilter("all");
     setVisibleCount(PAGE_SIZE);
   };
 
   const resetVisible = () => setVisibleCount(PAGE_SIZE);
+
+  const toggleDay = (civil: string) => {
+    setClosedDays((prev) => {
+      const next = new Set(prev);
+      if (next.has(civil)) next.delete(civil);
+      else next.add(civil);
+      return next;
+    });
+  };
+
+  const handleReverseTransfer = async (entry: TimelineEntry) => {
+    if (!entry.moneyTransfer?.id) return;
+    const transferId = entry.moneyTransfer.id;
+    try {
+      await reverseTransfer(transferId);
+      setFeedback({ message: "Movimentação desfeita.", ok: true });
+    } catch (error) {
+      if (isLockedDayError(error)) {
+        setCorrectionModal({
+          title: "Desfazer movimentação em dia fechado",
+          description: error.message,
+          confirmLabel: "Desfazer com correção",
+          onConfirm: async (reason) => {
+            await reverseTransfer(transferId, { reason });
+            setFeedback({ message: "Movimentação desfeita com correção registrada.", ok: true });
+          },
+        });
+        return;
+      }
+      setFeedback({ message: errorMessage(error), ok: false });
+    }
+  };
+
+  const openEntry = (entry: TimelineEntry) => {
+    if (entry.kind === "pedido" && entry.orderId) {
+      if (onOpenOrder) onOpenOrder(entry.orderId);
+      else handleActiveView("orders");
+      return;
+    }
+    if (entry.kind === "fiado_recebido" || entry.kind === "fiado") {
+      handleActiveView("credit-sales");
+    }
+  };
 
   return (
     <div className={styles.container}>
@@ -184,8 +230,8 @@ export default function TransactionContent({
           </svg>
           <input
             type="search"
-            placeholder="Buscar por descrição, cliente ou produto..."
-            aria-label="Buscar transação"
+            placeholder="Buscar por descrição, cliente, produto ou pedido..."
+            aria-label="Buscar movimento"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -203,16 +249,32 @@ export default function TransactionContent({
           )}
         </div>
 
-        <div className="fm-chips" role="group" aria-label="Filtrar por grupo">
-          {GROUP_CHIPS.map((chip) => (
+        <div className="fm-chips" role="group" aria-label="Filtrar por tipo">
+          {TIMELINE_FILTERS.map((chip) => (
             <button
               key={chip.id}
               type="button"
-              className={`fm-chip ${groupFilter === chip.id && !typeFilter ? "fm-chip-active" : ""}`}
-              aria-pressed={groupFilter === chip.id && !typeFilter}
+              className={`fm-chip ${filter === chip.id ? "fm-chip-active" : ""}`}
+              aria-pressed={filter === chip.id}
               onClick={() => {
-                setGroupFilter(chip.id);
-                setTypeFilter("");
+                setFilter(chip.id);
+                resetVisible();
+              }}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="fm-chips" role="group" aria-label="Filtrar por lugar do dinheiro">
+          {PLACE_FILTERS.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              className={`fm-chip ${placeFilter === chip.id ? "fm-chip-active" : ""}`}
+              aria-pressed={placeFilter === chip.id}
+              onClick={() => {
+                setPlaceFilter(chip.id);
                 resetVisible();
               }}
             >
@@ -222,25 +284,6 @@ export default function TransactionContent({
         </div>
 
         <div className={styles.selects}>
-          <select
-            className={styles.select}
-            aria-label="Tipo específico"
-            value={typeFilter}
-            onChange={(e) => {
-              setTypeFilter(e.target.value);
-              resetVisible();
-            }}
-          >
-            <option value="">Tipo específico: todos</option>
-            <option value="sale">Venda</option>
-            <option value="credit_sale">Fiado</option>
-            <option value="purchase">Compra</option>
-            <option value="aporte">Aporte</option>
-            <option value="service">Serviço</option>
-            <option value="credit_service">Serviço Fiado</option>
-            <option value="payment">Pagamento</option>
-          </select>
-
           <select
             className={styles.select}
             aria-label="Período"
@@ -264,14 +307,14 @@ export default function TransactionContent({
                 Busca: “{search.trim()}” ×
               </button>
             )}
-            {typeFilter && (
-              <button type="button" className="fm-chip fm-chip-removable" onClick={() => setTypeFilter("")}>
-                Tipo específico ×
+            {filter !== "tudo" && (
+              <button type="button" className="fm-chip fm-chip-removable" onClick={() => setFilter("tudo")}>
+                {TIMELINE_FILTERS.find((c) => c.id === filter)?.label} ×
               </button>
             )}
-            {!typeFilter && groupFilter !== "all" && (
-              <button type="button" className="fm-chip fm-chip-removable" onClick={() => setGroupFilter("all")}>
-                {GROUP_CHIPS.find((c) => c.id === groupFilter)?.label} ×
+            {placeFilter !== "todos" && (
+              <button type="button" className="fm-chip fm-chip-removable" onClick={() => setPlaceFilter("todos")}>
+                {PLACE_FILTERS.find((c) => c.id === placeFilter)?.label} ×
               </button>
             )}
             {periodFilter !== "all" && (
@@ -286,30 +329,33 @@ export default function TransactionContent({
         )}
       </div>
 
-      {/* Totais do filtro */}
+      {/* Totais do filtro (caixa: bate com o fechamento) */}
       <div className="fm-totalsbar" role="status">
         <span>
-          <strong>{formatCount(displayed.length)}</strong>{" "}
-          {displayed.length === 1 ? "transação" : "transações"}
+          <strong>{formatCount(totals.count)}</strong>{" "}
+          {totals.count === 1 ? "movimento" : "movimentos"}
         </span>
         <span>
-          Entradas lançadas <strong>{formatCurrency(totals.inflow)}</strong>
+          Recebido <strong>{formatCurrency(totals.receivedCents)}</strong>
         </span>
         <span>
-          Saídas lançadas <strong>− {formatCurrency(totals.outflow)}</strong>
+          Saídas <strong>− {formatCurrency(totals.outflowCents)}</strong>
+        </span>
+        <span>
+          Saldo do filtro <strong>{formatCurrency(totals.balanceCents)}</strong>
         </span>
       </div>
 
-      {/* Lista agrupada por dia */}
+      {/* Lista agrupada por dia, cada dia recolhível */}
       {displayed.length === 0 ? (
         hasActiveFilter ? (
           <EmptyState
             variant="no-results"
-            title="Nenhuma transação encontrada"
+            title="Nenhum movimento encontrado"
             text={
               search.trim()
                 ? `Nada para “${search.trim()}” com os filtros atuais.`
-                : "Nenhuma transação com os filtros atuais."
+                : "Nenhum movimento com os filtros atuais."
             }
             actionLabel="Limpar busca e filtros"
             onAction={clearFilters}
@@ -317,7 +363,7 @@ export default function TransactionContent({
         ) : (
           <EmptyState
             variant="first"
-            title="Nenhuma transação ainda"
+            title="Nenhum movimento ainda"
             text="Registre a primeira venda, compra ou serviço pelo botão Novo registro."
             actionLabel="Novo registro"
             onAction={() => handleActiveView("new-transaction")}
@@ -325,28 +371,90 @@ export default function TransactionContent({
         )
       ) : (
         <div className={styles.groups}>
-          {grouped.map((group) => (
-            <section key={group.civil} aria-label={dayLabel(group.civil)}>
-              <div className={styles.dayHead}>
-                <span className={styles.dayLabel}>{dayLabel(group.civil)}</span>
-                <span
-                  className={`${styles.dayTotal} ${group.subtotal < 0 ? styles.dayNegative : styles.dayPositive}`}
+          {grouped.map((group) => {
+            const closed = closedDays.has(group.civil);
+            return (
+              <section key={group.civil} className={styles.dayBlock} aria-label={dayLabel(group.civil)}>
+                <button
+                  type="button"
+                  className={styles.dayHead}
+                  aria-expanded={!closed}
+                  onClick={() => toggleDay(group.civil)}
                 >
-                  {formatCurrency(group.subtotal)}
-                </span>
-              </div>
-              <div className="fm-list">
-                {group.items.map((t) => (
-                  <div key={t.id} className="fm-list-item">
-                    <TransactionCard
-                      transaction={t}
-                      handleActiveView={handleActiveView}
-                    />
+                  <span className={styles.dayLabel}>{dayLabel(group.civil)}</span>
+                  <span className={styles.dayHeadSide}>
+                    {group.fiadoSold > 0 && (
+                      <span className={styles.dayFiado}>
+                        vendeu fiado {formatCurrency(group.fiadoSold)}
+                      </span>
+                    )}
+                    <span
+                      className={`${styles.dayTotal} ${group.cashBalance < 0 ? styles.dayNegative : styles.dayPositive}`}
+                    >
+                      {formatCurrency(group.cashBalance)}
+                    </span>
+                    <span className={`${styles.chevron} ${closed ? "" : styles.chevronOpen}`} aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                        <polyline points="6 9 12 15 18 9" />
+                      </svg>
+                    </span>
+                  </span>
+                </button>
+                {!closed && (
+                  <div className="fm-list">
+                    {group.items.map((entry) =>
+                      entry.transaction && entry.kind !== "fiado_recebido" ? (
+                        <div key={entry.key} className="fm-list-item">
+                          <TransactionCard
+                            transaction={entry.transaction}
+                            handleActiveView={handleActiveView}
+                          />
+                        </div>
+                      ) : (
+                        <div key={entry.key} className="fm-list-item">
+                          <div className="fm-row">
+                            <button
+                              type="button"
+                              className={styles.entryMain}
+                              onClick={() => openEntry(entry)}
+                              aria-label={`${entry.badgeLabel}: ${entry.title}, ${formatCurrency(entry.valueCents)}`}
+                            >
+                              <span className="fm-row-main">
+                                <span className="fm-row-title">{entry.title}</span>
+                                <span className="fm-row-meta">
+                                  {entry.subtitle}
+                                  {entry.kind !== "transferencia"
+                                    ? ` · ${placeLabel(entry.place)}`
+                                    : ""}
+                                </span>
+                              </span>
+                              <span className="fm-row-side">
+                                <span className={`fm-pill ${KIND_PILLS[entry.kind]}`}>
+                                  {entry.badgeLabel}
+                                </span>
+                                <span className="fm-row-value">
+                                  {formatCurrency(entry.valueCents)}
+                                </span>
+                              </span>
+                            </button>
+                            {entry.kind === "transferencia" && (
+                              <button
+                                type="button"
+                                className="fm-link-btn"
+                                onClick={() => void handleReverseTransfer(entry)}
+                              >
+                                Desfazer
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    )}
                   </div>
-                ))}
-              </div>
-            </section>
-          ))}
+                )}
+              </section>
+            );
+          })}
 
           {showAll && displayed.length > visibleCount && (
             <button
@@ -360,12 +468,28 @@ export default function TransactionContent({
         </div>
       )}
 
-      {!showAll && displayed.length === 5 && transactions.length > 5 && (
+      {feedback && (
+        <p
+          className={`fm-feedback ${feedback.ok ? "fm-feedback-ok" : "fm-feedback-error"}`}
+          role="status"
+        >
+          {feedback.message}
+        </p>
+      )}
+
+      {correctionModal && (
+        <CorrectionReasonModal
+          request={correctionModal}
+          onClose={() => setCorrectionModal(null)}
+        />
+      )}
+
+      {!showAll && displayed.length === 5 && timeline.length > 5 && (
         <button
           className="fm-btn fm-btn-secondary"
           onClick={() => handleActiveView("transactions")}
         >
-          Ver todas as {formatCount(transactions.length)} transações
+          Ver todos os {formatCount(timeline.length)} movimentos
         </button>
       )}
     </div>

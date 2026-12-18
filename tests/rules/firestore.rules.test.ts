@@ -481,6 +481,54 @@ describe("firestore.rules — dono-only", () => {
     await assertSucceeds(deleteDoc(doc(db, "orderPayments", "opay1")));
   });
 
+  it("movimentações entre lugares são validadas e dono-only", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const deposit = {
+      userId: "dono-1",
+      kind: "deposito",
+      fromPlace: "gaveta",
+      toPlace: "conta",
+      amountCents: 6000,
+      feeCents: 0,
+      date: "2026-12-15",
+      status: "active",
+      createdAt: "2026-12-15T12:00:00.000Z",
+      updatedAt: "2026-12-15T12:00:00.000Z",
+    };
+    await assertSucceeds(setDoc(doc(db, "moneyTransfers", "mt1"), deposit));
+    await assertSucceeds(
+      setDoc(doc(db, "moneyTransfers", "mt2"), {
+        ...deposit,
+        kind: "liquidacao",
+        fromPlace: "maquininha",
+        amountCents: 19200,
+        feeCents: 800,
+        sourceKind: "transaction",
+        sourceId: "v3",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "moneyTransfers", "mt3"), { ...deposit, toPlace: "gaveta" })
+    );
+    await assertFails(
+      setDoc(doc(db, "moneyTransfers", "mt4"), { ...deposit, feeCents: 100 })
+    );
+    await assertFails(
+      setDoc(doc(db, "moneyTransfers", "mt5"), { ...deposit, amountCents: 0 })
+    );
+    await assertFails(
+      setDoc(doc(db, "moneyTransfers", "mt6"), { ...deposit, kind: "saque" })
+    );
+    const outra = testEnv.authenticatedContext("outra").firestore();
+    await assertFails(getDoc(doc(outra, "moneyTransfers", "mt1")));
+    await assertSucceeds(
+      updateDoc(doc(db, "moneyTransfers", "mt1"), {
+        status: "reversed",
+        reversedAt: "2026-12-15T13:00:00.000Z",
+      })
+    );
+  });
+
   it("mensagem de pedido pronto nas configurações é validada", async () => {
     const db = testEnv.authenticatedContext("dono-1").firestore();
     const settings = {

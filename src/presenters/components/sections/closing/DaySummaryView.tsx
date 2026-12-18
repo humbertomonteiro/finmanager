@@ -9,6 +9,13 @@ import {
   type CashClosingTotals,
 } from "../../../../domain/services/cashClosing";
 import styles from "./cashClosing.module.css";
+import { CollapsibleSection } from "../../shared/CollapsibleSection";
+import type {
+  CardSettlementSource,
+  PlaceDayMovements,
+} from "../../../../domain/services/moneyPlaces";
+import { differenceLabel } from "../../../../domain/services/cashClosing";
+import { formatCivilDate } from "../../../../domain/civilDate";
 
 /**
  * Resumo de caixa do dia: primeiro o dinheiro esperado na gaveta (número
@@ -16,9 +23,15 @@ import styles from "./cashClosing.module.css";
  * saídas e o líquido do dia (uma única vez). Fiado vendido é só
  * informação (fora do esperado).
  */
-export const DaySummaryView: React.FC<{ totals: CashClosingTotals }> = ({
-  totals,
-}) => {
+export const DaySummaryView: React.FC<{
+  totals: CashClosingTotals;
+  places?: PlaceDayMovements;
+  closing?: {
+    countedAccountCents?: number;
+    accountDifferenceCents?: number;
+  };
+  onSettle?: (source: CardSettlementSource) => void;
+}> = ({ totals, places, closing, onSettle }) => {
   const activeMethods = CASH_METHODS.filter(
     (method) =>
       totals.inflowByMethod[method] !== 0 ||
@@ -46,13 +59,108 @@ export const DaySummaryView: React.FC<{ totals: CashClosingTotals }> = ({
         </div>
         <p className={styles.expectedHint}>
           Esperado = dinheiro recebido no dia menos as saídas pagas em
-          dinheiro. Pix e cartão não passam pela gaveta.
+          dinheiro e os depósitos feitos. Pix e cartão não passam pela
+          gaveta.
         </p>
       </div>
+
+      {places && (
+        <CollapsibleSection
+          title="Conferência por lugar"
+          summary={`conta ${formatCurrency(places.contaNetCents)}`}
+          defaultOpen
+        >
+          <div className="fm-subhead">Gaveta</div>
+          <div className="fm-kv">
+            <span className="fm-kv-label">Esperado na gaveta</span>
+            <span className="fm-kv-value">
+              {formatCurrency(places.gavetaExpectedCents)}
+            </span>
+          </div>
+
+          <div className="fm-subhead">Conta</div>
+          <div className="fm-kv">
+            <span className="fm-kv-label">Entradas na conta (Pix e movimentações)</span>
+            <span className="fm-kv-value">{formatCurrency(places.contaInCents)}</span>
+          </div>
+          <div className="fm-kv">
+            <span className="fm-kv-label">Saídas da conta</span>
+            <span className="fm-kv-value">− {formatCurrency(places.contaOutCents)}</span>
+          </div>
+          <div className="fm-kv">
+            <span className="fm-kv-label">Movimento da conta no dia</span>
+            <span className="fm-kv-value">{formatCurrency(places.contaNetCents)}</span>
+          </div>
+          {closing?.countedAccountCents !== undefined && (
+            <>
+              <div className="fm-kv">
+                <span className="fm-kv-label">Conferido no extrato</span>
+                <span className="fm-kv-value">
+                  {formatCurrency(closing.countedAccountCents)}
+                </span>
+              </div>
+              <div className="fm-kv">
+                <span className="fm-kv-label">Diferença da conta</span>
+                <span className="fm-kv-value">
+                  {differenceLabel(closing.accountDifferenceCents ?? 0)}
+                </span>
+              </div>
+            </>
+          )}
+
+          <div className="fm-subhead">Maquininha</div>
+          <div className="fm-kv">
+            <span className="fm-kv-label">Vendas no cartão no dia (bruto)</span>
+            <span className="fm-kv-value">
+              {formatCurrency(places.maquininhaInCents)}
+            </span>
+          </div>
+          <div className="fm-kv">
+            <span className="fm-kv-label">Previsto para cair neste dia (líquido)</span>
+            <span className="fm-kv-value">
+              {formatCurrency(places.maquininhaExpectedTodayCents)}
+            </span>
+          </div>
+          <div className="fm-kv">
+            <span className="fm-kv-label">Caiu na conta neste dia</span>
+            <span className="fm-kv-value">
+              {formatCurrency(places.maquininhaSettledTodayCents)}
+            </span>
+          </div>
+          {places.expectedSettlementsToday.map((source) => (
+            <div key={`${source.sourceKind}-${source.sourceId}`} className="fm-kv">
+              <span className="fm-kv-label">
+                {source.title} · venda de {formatCivilDate(source.dateCivil)} ·{" "}
+                {source.settled ? "caiu ✓" : "ainda não caiu"}
+              </span>
+              <span className="fm-kv-value">
+                {formatCurrency(source.netCents)}
+                {!source.settled && onSettle && (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="fm-link-btn"
+                      onClick={() => onSettle(source)}
+                    >
+                      Caiu na conta
+                    </button>
+                  </>
+                )}
+              </span>
+            </div>
+          ))}
+        </CollapsibleSection>
+      )}
 
       {activeMethods.length === 0 && (
         <p className="fm-hint">Nenhum movimento de caixa neste dia.</p>
       )}
+      {activeMethods.length > 0 && (
+        <CollapsibleSection
+          title="Detalhe por forma de pagamento"
+          summary={`líquido ${formatCurrency(totals.netCents)}`}
+        >
       {activeMethods.map((method) => (
         <div key={method} className={styles.methodBlock}>
           <div className="fm-kv">
@@ -81,6 +189,8 @@ export const DaySummaryView: React.FC<{ totals: CashClosingTotals }> = ({
           )}
         </div>
       ))}
+        </CollapsibleSection>
+      )}
 
       <div className={styles.totalsBlock}>
         <div className="fm-kv">

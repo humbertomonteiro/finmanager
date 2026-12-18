@@ -50,6 +50,7 @@ import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { formatCount } from "../../../../../utils/formatNumber";
 import { CreateOrderForm, type OrderFormPrefill } from "../CreateOrderForm";
 import { EmptyState } from "../../../shared/EmptyState";
+import { CollapsibleSection } from "../../../shared/CollapsibleSection";
 import { DateField } from "../../../shared/DateField";
 import { CollapsibleItemsList } from "../../../shared/CollapsibleItemsList";
 import { itemsCountLabel } from "../../../../../utils/itemsPreview";
@@ -100,11 +101,16 @@ interface OrdersListProps {
   /** Pedido vindo do simulador de precificação (abre o formulário). */
   externalPrefill?: OrderFormPrefill | null;
   onExternalPrefillConsumed?: () => void;
+  /** Pedido para abrir expandido (vindo das Transações/Início). */
+  focusOrderId?: string | null;
+  onFocusConsumed?: () => void;
 }
 
 export const OrdersList: React.FC<OrdersListProps> = ({
   externalPrefill,
   onExternalPrefillConsumed,
+  focusOrderId,
+  onFocusConsumed,
 }) => {
   const {
     orders,
@@ -137,6 +143,22 @@ export const OrdersList: React.FC<OrdersListProps> = ({
       onExternalPrefillConsumed?.();
     }
   }, [externalPrefill, onExternalPrefillConsumed]);
+
+  // Pedido aberto a partir de uma linha de pagamento nas Transações:
+  // mostra todos, expande o pedido e rola até ele.
+  useEffect(() => {
+    if (!focusOrderId) return;
+    setFilter("todos");
+    setSearch("");
+    setExpandedId(focusOrderId);
+    const timer = window.setTimeout(() => {
+      document
+        .getElementById(`order-${focusOrderId}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+    onFocusConsumed?.();
+    return () => window.clearTimeout(timer);
+  }, [focusOrderId, onFocusConsumed]);
   const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentDate, setPaymentDate] = useState(today);
@@ -421,7 +443,12 @@ export const OrdersList: React.FC<OrdersListProps> = ({
 
   return (
     <div className={styles.container}>
-      {/* Resumo compacto em uma faixa */}
+      {/* Resumo recolhível: o essencial (a receber) fica no cabeçalho */}
+      <CollapsibleSection
+        title="Resumo dos pedidos"
+        summary={`${formatCurrency(summary.receivableCents)} a receber`}
+        defaultOpen
+      >
       <div className={styles.summaryStrip}>
         <div className={styles.summaryItem}>
           <span className={styles.summaryLabel}>A receber de pedidos</span>
@@ -456,6 +483,7 @@ export const OrdersList: React.FC<OrdersListProps> = ({
           </span>
         </div>
       </div>
+      </CollapsibleSection>
 
       {feedback && (
         <p
@@ -669,7 +697,7 @@ export const OrdersList: React.FC<OrdersListProps> = ({
             })();
 
             return (
-              <div key={order.id} className="fm-list-item">
+              <div key={order.id} id={`order-${order.id}`} className="fm-list-item">
                 <button
                   type="button"
                   className="fm-row"
