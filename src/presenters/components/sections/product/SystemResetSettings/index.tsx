@@ -19,6 +19,7 @@ import type { ResetType } from "../../../../../domain/usecases/ResetSystemUsecas
 import { formatCount } from "../../../../../utils/formatNumber";
 import { FiadoSettings } from "../../settings/FiadoSettings";
 import { PricingSettings } from "../../settings/PricingSettings";
+import { PlaceRulesSettings } from "../../settings/PlaceRulesSettings";
 import styles from "./systemResetSettings.module.css";
 
 type ResetMode = "transactions" | "products" | "all";
@@ -233,6 +234,15 @@ export const SystemResetSettings: React.FC = () => {
         aria-label="Precificação"
       >
         <PricingSettings />
+      </section>
+
+      {/* Lugares do dinheiro */}
+      <section
+        id="config-lugares"
+        className={styles.card}
+        aria-label="Lugares do dinheiro"
+      >
+        <PlaceRulesSettings />
       </section>
 
       {/* Backup */}

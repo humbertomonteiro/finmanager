@@ -62,6 +62,7 @@ import {
 } from "../../../../domain/services/fiado";
 import { useCustomer } from "../../../contexts/CustomerContext";
 import { CollapsibleSection } from "../../shared/CollapsibleSection";
+import { OrganizePlacesBanner } from "../../sections/places/OrganizePlacesBanner";
 import {
   buildTimeline,
   type TimelineEntry,
@@ -661,6 +662,11 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
             {formatCurrency(placeBalances.settledFeesCents)}.
           </p>
         )}
+
+        <OrganizePlacesBanner
+          entries={moneyEntries}
+          onOpen={() => handleActiveView("organize-places")}
+        />
 
         {pendingSettlements.length > 0 && (
           <>

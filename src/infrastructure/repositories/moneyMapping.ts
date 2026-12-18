@@ -150,6 +150,11 @@ export function transactionFromFirestore(
     updatedAt: parseDateValue(data.updatedAt),
     paymentMethod:
       typeof data.paymentMethod === "string" ? data.paymentMethod : undefined,
+    moneyPlace: isMoneyPlace(data.moneyPlace) ? data.moneyPlace : undefined,
+    placeAssignedAt:
+      data.placeAssignedAt !== undefined
+        ? parseDateValue(data.placeAssignedAt)
+        : undefined,
     serviceCostCents:
       typeof data.serviceCostCents === "number" ? data.serviceCostCents : undefined,
     customerName:
@@ -205,6 +210,10 @@ export function transactionToFirestore(
     markupApplied: dto.markupApplied ?? false,
     markupCents: dto.markupCents ?? 0,
   };
+  if (dto.moneyPlace !== undefined) payload.moneyPlace = dto.moneyPlace;
+  if (dto.placeAssignedAt !== undefined) {
+    payload.placeAssignedAt = dto.placeAssignedAt.toISOString();
+  }
   if (dto.description !== undefined) payload.description = dto.description;
   if (dto.serviceCostCents !== undefined) {
     payload.serviceCostCents = dto.serviceCostCents;
@@ -269,6 +278,11 @@ export function creditPaymentFromFirestore(
     paymentMethod: isReceiptPaymentMethod(data.paymentMethod)
       ? data.paymentMethod
       : "outro",
+    moneyPlace: isMoneyPlace(data.moneyPlace) ? data.moneyPlace : undefined,
+    placeAssignedAt:
+      data.placeAssignedAt !== undefined
+        ? parseDateValue(data.placeAssignedAt)
+        : undefined,
     allocations: rawAllocations.map((raw) => {
       const item = (raw ?? {}) as Record<string, unknown>;
       return {
@@ -311,6 +325,10 @@ export function creditPaymentToFirestore(
     updatedAt: new Date().toISOString(),
   };
   if (dto.customerId !== undefined) payload.customerId = dto.customerId;
+  if (dto.moneyPlace !== undefined) payload.moneyPlace = dto.moneyPlace;
+  if (dto.placeAssignedAt !== undefined) {
+    payload.placeAssignedAt = dto.placeAssignedAt.toISOString();
+  }
   if (dto.reversedAt !== undefined) payload.reversedAt = dto.reversedAt.toISOString();
   applyLockMeta(payload, lockMeta);
   assertNoUndefined(payload, "creditPayment");
@@ -414,6 +432,11 @@ export function orderPaymentFromFirestore(
     paymentMethod: isReceiptPaymentMethod(data.paymentMethod)
       ? data.paymentMethod
       : "outro",
+    moneyPlace: isMoneyPlace(data.moneyPlace) ? data.moneyPlace : undefined,
+    placeAssignedAt:
+      data.placeAssignedAt !== undefined
+        ? parseDateValue(data.placeAssignedAt)
+        : undefined,
     remainingAfterCents:
       typeof data.remainingAfterCents === "number" ? data.remainingAfterCents : 0,
     isDeposit: data.isDeposit === true,
@@ -446,6 +469,10 @@ export function orderPaymentToFirestore(
     updatedAt: new Date().toISOString(),
   };
   if (dto.customerId !== undefined) payload.customerId = dto.customerId;
+  if (dto.moneyPlace !== undefined) payload.moneyPlace = dto.moneyPlace;
+  if (dto.placeAssignedAt !== undefined) {
+    payload.placeAssignedAt = dto.placeAssignedAt.toISOString();
+  }
   if (dto.reversedAt !== undefined) payload.reversedAt = dto.reversedAt.toISOString();
   applyLockMeta(payload, lockMeta);
   assertNoUndefined(payload, "orderPayment");

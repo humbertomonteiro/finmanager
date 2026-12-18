@@ -113,6 +113,8 @@ export class OrderRepository implements IOrderRepository {
       amountCents: input.amountCents,
       date: input.dateCivil,
       paymentMethod: input.paymentMethod,
+      moneyPlace: input.moneyPlace,
+      placeAssignedAt: input.moneyPlace ? new Date() : undefined,
       remainingAfterCents: order.remainingCents - input.amountCents,
       isDeposit: order.paidAmountCents === 0,
       status: "active",

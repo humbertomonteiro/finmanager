@@ -6,7 +6,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, writeBatch } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, writeBatch, deleteField } from "firebase/firestore";
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 
 let testEnv: RulesTestEnvironment;
@@ -1247,5 +1247,233 @@ describe("firestore.rules — fechamento de caixa e trava do dia", () => {
       updatedAt: "2026-12-11T10:00:00.000Z",
     });
     await assertSucceeds(orderBatch.commit());
+  });
+});
+
+describe("firestore.rules — organizar lugares (moneyPlace)", () => {
+  const txDoc = (extra: Record<string, unknown> = {}) => ({
+    type: "service",
+    valueCents: 5000,
+    baseValueCents: 5000,
+    discountCents: 0,
+    markupCents: 0,
+    markupApplied: false,
+    paymentMethod: "nao_informado",
+    isPaid: true,
+    userId: "dono-1",
+    date: "2026-12-10",
+    description: "Serviço pix",
+    items: [],
+    createdAt: "2026-12-10T12:00:00.000Z",
+    updatedAt: "2026-12-10T12:00:00.000Z",
+    ...extra,
+  });
+
+  const creditPaymentDoc = (extra: Record<string, unknown> = {}) => ({
+    userId: "dono-1",
+    customerName: "Maria",
+    amountCents: 3000,
+    date: "2026-12-10",
+    paymentMethod: "outro",
+    allocations: [
+      {
+        transactionId: "v1",
+        amountCents: 3000,
+        description: "Caderno",
+        remainingAfterCents: 0,
+      },
+    ],
+    allocationTransactionIds: ["v1"],
+    remainingAfterCents: 0,
+    status: "active",
+    createdAt: "2026-12-10T12:00:00.000Z",
+    updatedAt: "2026-12-10T12:00:00.000Z",
+    ...extra,
+  });
+
+  const orderPaymentDoc = (extra: Record<string, unknown> = {}) => ({
+    userId: "dono-1",
+    orderId: "ord-1",
+    customerName: "Ana",
+    orderTitle: "Convites",
+    amountCents: 4000,
+    date: "2026-12-10",
+    paymentMethod: "outro",
+    remainingAfterCents: 0,
+    isDeposit: true,
+    status: "active",
+    createdAt: "2026-12-10T12:00:00.000Z",
+    updatedAt: "2026-12-10T12:00:00.000Z",
+    ...extra,
+  });
+
+  const totals = {
+    inflowByMethod: { pix: 0, dinheiro: 0, cartao: 0, outro: 0, nao_informado: 5000 },
+    outflowByMethod: { pix: 0, dinheiro: 0, cartao: 0, outro: 0, nao_informado: 0 },
+    netByMethod: { pix: 0, dinheiro: 0, cartao: 0, outro: 0, nao_informado: 5000 },
+    inflowBySource: {
+      vendas: 0,
+      servicos: 5000,
+      fiados: 0,
+      pedidos_sinais: 0,
+      pedidos_saldos: 0,
+      aportes: 0,
+    },
+    inflowByMethodSource: {},
+    totalInflowCents: 5000,
+    operationalInflowCents: 5000,
+    totalOutflowCents: 0,
+    netCents: 5000,
+    expectedCashCents: 0,
+    fiadoSoldCents: 0,
+    fiadoSoldCount: 0,
+    entriesCount: 1,
+  };
+
+  async function closeDay10(db: Parameters<typeof doc>[0]) {
+    const batch = writeBatch(db);
+    batch.set(doc(db, "cashClosings", "dono-1__2026-12-10"), {
+      userId: "dono-1",
+      date: "2026-12-10",
+      totals,
+      expectedCashCents: 0,
+      countedCashCents: 0,
+      differenceCents: 0,
+      closedAt: "2026-12-10T20:00:00.000Z",
+      corrected: false,
+      correctionIds: [],
+      corrections: [],
+      createdAt: "2026-12-10T20:00:00.000Z",
+      updatedAt: "2026-12-10T20:00:00.000Z",
+    });
+    batch.set(doc(db, "cashClosingLocks", "dono-1"), {
+      userId: "dono-1",
+      lockedThrough: "2026-12-10",
+      updatedAt: "2026-12-10T20:00:00.000Z",
+    });
+    await assertSucceeds(batch.commit());
+  }
+
+  it("aceita moneyPlace válido e recusa lugar inventado", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    await assertSucceeds(
+      setDoc(doc(db, "transactions", "t1"), txDoc({ moneyPlace: "conta" }))
+    );
+    await assertFails(
+      setDoc(doc(db, "transactions", "t2"), txDoc({ moneyPlace: "cofre" }))
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(db, "creditPayments", "cp1"),
+        creditPaymentDoc({ moneyPlace: "gaveta" })
+      )
+    );
+    await assertFails(
+      setDoc(
+        doc(db, "orderPayments", "op1"),
+        orderPaymentDoc({ moneyPlace: 42 })
+      )
+    );
+  });
+
+  it("classificar lugar em dia fechado passa sem correção; mudar valor, não", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    await assertSucceeds(setDoc(doc(db, "transactions", "t1"), txDoc()));
+    await assertSucceeds(setDoc(doc(db, "creditPayments", "cp1"), creditPaymentDoc()));
+    await assertSucceeds(setDoc(doc(db, "orderPayments", "op1"), orderPaymentDoc()));
+    await closeDay10(db);
+
+    // Só a classificação muda: passa nos três documentos do dia fechado.
+    await assertSucceeds(
+      updateDoc(doc(db, "transactions", "t1"), {
+        moneyPlace: "conta",
+        placeAssignedAt: "2026-12-18T10:00:00.000Z",
+        updatedAt: "2026-12-18T10:00:00.000Z",
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(db, "creditPayments", "cp1"), {
+        moneyPlace: "gaveta",
+        placeAssignedAt: "2026-12-18T10:00:00.000Z",
+        updatedAt: "2026-12-18T10:00:00.000Z",
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(db, "orderPayments", "op1"), {
+        moneyPlace: "maquininha",
+        placeAssignedAt: "2026-12-18T10:00:00.000Z",
+        updatedAt: "2026-12-18T10:00:00.000Z",
+      })
+    );
+
+    // Desfazer (remover a classificação) também é só classificação.
+    await assertSucceeds(
+      updateDoc(doc(db, "transactions", "t1"), {
+        moneyPlace: deleteField(),
+        placeAssignedAt: deleteField(),
+        updatedAt: "2026-12-18T10:01:00.000Z",
+      })
+    );
+
+    // Qualquer outra mudança em dia fechado continua travada.
+    await assertFails(
+      updateDoc(doc(db, "transactions", "t1"), { valueCents: 6000 })
+    );
+    await assertFails(
+      updateDoc(doc(db, "transactions", "t1"), {
+        moneyPlace: "conta",
+        description: "Outra descrição",
+      })
+    );
+    await assertFails(
+      updateDoc(doc(db, "transactions", "t1"), { moneyPlace: "cofre" })
+    );
+    await assertFails(
+      updateDoc(doc(db, "creditPayments", "cp1"), { amountCents: 9999 })
+    );
+
+    // O fechamento gravado não foi tocado.
+    const closing = await getDoc(doc(db, "cashClosings", "dono-1__2026-12-10"));
+    await assertSucceeds(Promise.resolve(closing));
+    if (closing.data()?.corrected !== false) {
+      throw new Error("fechamento não deveria ter sido corrigido");
+    }
+  });
+
+  it("outra conta não classifica lugar alheio", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    await assertSucceeds(setDoc(doc(db, "transactions", "t1"), txDoc()));
+    const outra = testEnv.authenticatedContext("outra").firestore();
+    await assertFails(
+      updateDoc(doc(outra, "transactions", "t1"), { moneyPlace: "conta" })
+    );
+  });
+
+  it("placeRules nas configurações: lista válida passa, gigante não", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const settings = {
+      userId: "dono-1",
+      shopName: "Loja",
+      pixKey: "loja@exemplo.com",
+      creditMarkupPercentage: 10,
+      gentleTemplate: "Olá, {nome}!",
+      overdueTemplate: "Olá, {nome}! Venceu.",
+      updatedAt: "2026-12-18T10:00:00.000Z",
+    };
+    await assertSucceeds(
+      setDoc(doc(db, "settings", "dono-1"), {
+        ...settings,
+        placeRules: [{ keyword: "pix", place: "conta" }],
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "settings", "dono-1"), {
+        ...settings,
+        placeRules: Array.from({ length: 51 }, (_, i) => ({
+          keyword: `regra-${i}`,
+          place: "conta",
+        })),
+      })
+    );
   });
 });

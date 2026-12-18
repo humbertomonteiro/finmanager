@@ -5,7 +5,7 @@ import { Transaction, PAYMENT_METHOD_LABELS } from "../../../../../domain/entiti
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { itemsCountLabel, itemsPreviewLabel } from "../../../../../utils/itemsPreview";
 import { TransactionDetails } from "../TransactionDetails";
-import { placeLabel, placeOfMethod } from "../../../../../domain/services/moneyPlaces";
+import { effectivePlaceOf, placeLabel } from "../../../../../domain/services/moneyPlaces";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./transactionCard.module.css";
 
@@ -55,7 +55,7 @@ const TransactionCard: React.FC<TransactionCardProps> = ({
 
   const metaParts: string[] = [PAYMENT_METHOD_LABELS[transaction.paymentMethod]];
   if (!transaction.isCredit && transaction.type !== "adjustment") {
-    metaParts.push(placeLabel(placeOfMethod(transaction.paymentMethod)));
+    metaParts.push(placeLabel(effectivePlaceOf(transaction)));
   }
   if (transaction.items?.length) {
     metaParts.push(itemsCountLabel(transaction.items.length));

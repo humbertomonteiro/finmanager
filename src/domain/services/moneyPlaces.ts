@@ -45,6 +45,18 @@ export function placeOfMethod(
   }
 }
 
+/**
+ * Lugar efetivo de um movimento: a classificação manual
+ * (`moneyPlace`, da tela "Organizar lugares") manda; sem ela, vale o
+ * lugar derivado da forma de pagamento.
+ */
+export function effectivePlaceOf(entry: {
+  moneyPlace?: MoneyPlace;
+  paymentMethod?: string;
+}): MoneyPlace | "nao_informado" {
+  return entry.moneyPlace ?? placeOfMethod(entry.paymentMethod);
+}
+
 export function placeLabel(place: MoneyPlace | "nao_informado"): string {
   return place === "nao_informado" ? "Não informado" : MONEY_PLACE_LABELS[place];
 }
@@ -92,7 +104,7 @@ function collectInflows(entries: MoneyEntries): Inflow[] {
   for (const t of entries.transactions) {
     if (t.type === "sale" || t.type === "service" || t.type === "aporte") {
       inflows.push({
-        place: placeOfMethod(t.paymentMethod),
+        place: effectivePlaceOf(t),
         method: t.paymentMethod,
         cents: t.valueCents,
         dateCivil: t.dateCivil,
@@ -103,7 +115,7 @@ function collectInflows(entries: MoneyEntries): Inflow[] {
   for (const p of entries.creditPayments) {
     if (!p.isActive) continue;
     inflows.push({
-      place: placeOfMethod(p.paymentMethod),
+      place: effectivePlaceOf(p),
       method: p.paymentMethod,
       cents: p.amountCents,
       dateCivil: p.dateCivil,
@@ -120,7 +132,7 @@ function collectInflows(entries: MoneyEntries): Inflow[] {
     const legacyPaid = t.paidAmountCents - (allocatedBySale.get(t.id) ?? 0);
     if (legacyPaid <= 0 || !t.cashDateCivil) continue;
     inflows.push({
-      place: placeOfMethod(t.paymentMethod),
+      place: effectivePlaceOf(t),
       method: t.paymentMethod,
       cents: legacyPaid,
       dateCivil: t.cashDateCivil,
@@ -129,7 +141,7 @@ function collectInflows(entries: MoneyEntries): Inflow[] {
   for (const p of entries.orderPayments) {
     if (!p.isActive) continue;
     inflows.push({
-      place: placeOfMethod(p.paymentMethod),
+      place: effectivePlaceOf(p),
       method: p.paymentMethod,
       cents: p.amountCents,
       dateCivil: p.dateCivil,
@@ -143,7 +155,7 @@ function collectOutflows(entries: MoneyEntries): Inflow[] {
   for (const t of entries.transactions) {
     if (t.type === "purchase" || t.type === "payment") {
       outflows.push({
-        place: placeOfMethod(t.paymentMethod),
+        place: effectivePlaceOf(t),
         method: t.paymentMethod,
         cents: t.valueCents,
         dateCivil: t.dateCivil,
@@ -189,7 +201,13 @@ export interface SettlementConfig {
   cardSettlementDays: number;
 }
 
-/** Recebimentos no cartão e sua previsão de queda na conta. */
+/**
+ * Recebimentos no cartão e sua previsão de queda na conta.
+ *
+ * Só a forma de pagamento "cartao" cria previsão de liquidação:
+ * organizar um lançamento antigo para a Maquininha (moneyPlace) é
+ * classificação de saldo — não cria previsão de queda nem taxa.
+ */
 export function cardSettlements(
   entries: MoneyEntries,
   config: SettlementConfig
