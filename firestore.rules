@@ -332,6 +332,23 @@ service cloud.firestore {
         && (!('orderReadyTemplate' in data) || data.orderReadyTemplate == null
             || (shortString(data.orderReadyTemplate, 2000)
                 && data.orderReadyTemplate.size() >= 1))
+        // Assistente de precificação (campos opcionais, documentos antigos
+        // sem eles continuam válidos).
+        && (!('desiredMarginPercentage' in data) || data.desiredMarginPercentage == null
+            || (data.desiredMarginPercentage is number
+                && data.desiredMarginPercentage >= 0
+                && data.desiredMarginPercentage <= 95))
+        && optCents(data, 'hourlyRateCents')
+        && optCents(data, 'monthlyFixedCostsCents')
+        && optCents(data, 'averageMonthlyRevenueCents')
+        && (!('cardFeePercentage' in data) || data.cardFeePercentage == null
+            || (data.cardFeePercentage is number
+                && data.cardFeePercentage >= 0
+                && data.cardFeePercentage <= 30))
+        && (!('taxPercentage' in data) || data.taxPercentage == null
+            || (data.taxPercentage is number
+                && data.taxPercentage >= 0
+                && data.taxPercentage <= 60))
         && (!('updatedAt' in data) || dateLike(data.updatedAt));
     }
 

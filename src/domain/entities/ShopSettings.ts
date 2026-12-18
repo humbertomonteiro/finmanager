@@ -10,6 +10,18 @@ export interface ShopSettings {
   overdueTemplate: string;
   /** Mensagem "pedido pronto" da gráfica ({nome} {pedido} {saldo} {pix}). */
   orderReadyTemplate: string;
+  /** Margem desejada do assistente de precificação (% do preço de venda). */
+  desiredMarginPercentage: number;
+  /** Valor da hora de trabalho em centavos (serviços e pedidos). */
+  hourlyRateCents: number;
+  /** Custos fixos do mês em centavos (aluguel, energia, DAS…). */
+  monthlyFixedCostsCents: number;
+  /** Faturamento médio do mês em centavos (rateia os custos fixos). */
+  averageMonthlyRevenueCents: number;
+  /** Taxa da maquininha em % do preço (cenário cartão). */
+  cardFeePercentage: number;
+  /** Imposto estimado em % do preço (MEI: o DAS fixo vai nos custos fixos). */
+  taxPercentage: number;
   updatedAt?: Date;
 }
 
@@ -29,7 +41,28 @@ export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
   gentleTemplate: DEFAULT_GENTLE_TEMPLATE,
   overdueTemplate: DEFAULT_OVERDUE_TEMPLATE,
   orderReadyTemplate: DEFAULT_ORDER_READY_TEMPLATE,
+  desiredMarginPercentage: 30,
+  hourlyRateCents: 0,
+  monthlyFixedCostsCents: 0,
+  averageMonthlyRevenueCents: 0,
+  cardFeePercentage: 0,
+  taxPercentage: 0,
 };
+
+function normalizePercentage(
+  value: number | undefined,
+  fallback: number,
+  max: number
+): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(Math.max(value, 0), max);
+}
+
+function normalizeCents(value: number | undefined, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(Math.max(Math.round(value), 0), 9_999_999_999);
+}
+
 
 export function normalizeShopSettings(
   input: Partial<ShopSettings> | null | undefined,
@@ -58,6 +91,33 @@ export function normalizeShopSettings(
       input.orderReadyTemplate.trim()
         ? input.orderReadyTemplate
         : DEFAULT_ORDER_READY_TEMPLATE,
+    desiredMarginPercentage: normalizePercentage(
+      input?.desiredMarginPercentage,
+      DEFAULT_SHOP_SETTINGS.desiredMarginPercentage,
+      95
+    ),
+    hourlyRateCents: normalizeCents(
+      input?.hourlyRateCents,
+      DEFAULT_SHOP_SETTINGS.hourlyRateCents
+    ),
+    monthlyFixedCostsCents: normalizeCents(
+      input?.monthlyFixedCostsCents,
+      DEFAULT_SHOP_SETTINGS.monthlyFixedCostsCents
+    ),
+    averageMonthlyRevenueCents: normalizeCents(
+      input?.averageMonthlyRevenueCents,
+      DEFAULT_SHOP_SETTINGS.averageMonthlyRevenueCents
+    ),
+    cardFeePercentage: normalizePercentage(
+      input?.cardFeePercentage,
+      DEFAULT_SHOP_SETTINGS.cardFeePercentage,
+      30
+    ),
+    taxPercentage: normalizePercentage(
+      input?.taxPercentage,
+      DEFAULT_SHOP_SETTINGS.taxPercentage,
+      60
+    ),
     updatedAt: input?.updatedAt,
   };
 }
@@ -84,5 +144,41 @@ export function validateShopSettings(settings: ShopSettings): void {
   }
   if (!settings.orderReadyTemplate.trim() || settings.orderReadyTemplate.length > 2000) {
     throw new Error("O modelo de pedido pronto precisa ter texto (até 2000 caracteres).");
+  }
+  if (
+    !Number.isFinite(settings.desiredMarginPercentage) ||
+    settings.desiredMarginPercentage < 0 ||
+    settings.desiredMarginPercentage > 95
+  ) {
+    throw new Error("A margem desejada precisa ficar entre 0% e 95%.");
+  }
+  if (!Number.isSafeInteger(settings.hourlyRateCents) || settings.hourlyRateCents < 0) {
+    throw new Error("O valor da hora não pode ser negativo.");
+  }
+  if (
+    !Number.isSafeInteger(settings.monthlyFixedCostsCents) ||
+    settings.monthlyFixedCostsCents < 0
+  ) {
+    throw new Error("Os custos fixos do mês não podem ser negativos.");
+  }
+  if (
+    !Number.isSafeInteger(settings.averageMonthlyRevenueCents) ||
+    settings.averageMonthlyRevenueCents < 0
+  ) {
+    throw new Error("O faturamento médio do mês não pode ser negativo.");
+  }
+  if (
+    !Number.isFinite(settings.cardFeePercentage) ||
+    settings.cardFeePercentage < 0 ||
+    settings.cardFeePercentage > 30
+  ) {
+    throw new Error("A taxa da maquininha precisa ficar entre 0% e 30%.");
+  }
+  if (
+    !Number.isFinite(settings.taxPercentage) ||
+    settings.taxPercentage < 0 ||
+    settings.taxPercentage > 60
+  ) {
+    throw new Error("O imposto estimado precisa ficar entre 0% e 60%.");
   }
 }

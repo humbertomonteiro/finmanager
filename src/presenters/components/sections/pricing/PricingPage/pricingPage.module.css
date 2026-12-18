@@ -1,0 +1,241 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.cardTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text-1);
+  margin: 0;
+}
+
+.cardSub {
+  font-size: 15px;
+  color: var(--text-2);
+  line-height: 1.55;
+  margin: 0;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-3);
+}
+
+@media (max-width: 640px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.timeRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-3);
+}
+
+.marginLabel {
+  display: block;
+  font-size: 14px;
+  color: var(--text-2);
+  line-height: 1.45;
+  margin-bottom: var(--s-2);
+}
+
+.customMargin {
+  max-width: 240px;
+  margin-top: var(--s-2);
+}
+
+.warn {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  background: var(--amber-subtle);
+  border: 1px solid var(--amber-border);
+  border-radius: var(--r-md);
+  padding: var(--s-3);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-1);
+  margin: 0;
+}
+
+.linkBtn {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.resultGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--s-3);
+}
+
+@media (max-width: 760px) {
+  .resultGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.scenario {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.scenarioMain {
+  border-color: var(--accent-border);
+  background: var(--accent-subtle);
+}
+
+.scenarioLabel {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.scenarioPrice {
+  font-size: 30px;
+  font-weight: 800;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.scenarioSub {
+  font-size: 14px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.minimum {
+  font-size: 15px;
+  color: var(--text-2);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.minimum strong {
+  color: var(--text-1);
+}
+
+.breakdownBar {
+  display: flex;
+  height: 18px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.segCost {
+  background: var(--accent-strong);
+}
+
+.segFixed {
+  background: var(--amber);
+}
+
+.segTax {
+  background: var(--red);
+}
+
+.segProfit {
+  background: var(--green-strong);
+}
+
+.breakdownList {
+  list-style: none;
+  margin: var(--s-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.breakdownList strong {
+  color: var(--text-1);
+}
+
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 8px;
+}
+
+.settingsNote {
+  font-size: 14px;
+  color: var(--text-2);
+  line-height: 1.55;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.marginRow {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  min-height: 56px;
+  padding: var(--s-2) 0;
+}
+
+.marginMain {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.marginName {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.marginMeta {
+  font-size: 14px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.editBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-3) 0 var(--s-2);
+  border-top: 1px solid var(--border);
+}

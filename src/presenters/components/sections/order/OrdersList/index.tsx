@@ -1,7 +1,7 @@
 // src/presenters/components/sections/order/OrdersList/index.tsx
 // Pedidos da gráfica: status como elemento principal, uma ação primária
 // por status e secundárias como botões de texto no detalhe.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useOrders } from "../../../../contexts/OrderContext";
 import { useClosing } from "../../../../contexts/ClosingContext";
@@ -93,9 +93,19 @@ type FormState =
   | { kind: "create" }
   | { kind: "edit"; order: GraphicOrder }
   | { kind: "duplicate"; prefill: OrderFormPrefill }
+  | { kind: "priced"; prefill: OrderFormPrefill }
   | null;
 
-export const OrdersList: React.FC = () => {
+interface OrdersListProps {
+  /** Pedido vindo do simulador de precificação (abre o formulário). */
+  externalPrefill?: OrderFormPrefill | null;
+  onExternalPrefillConsumed?: () => void;
+}
+
+export const OrdersList: React.FC<OrdersListProps> = ({
+  externalPrefill,
+  onExternalPrefillConsumed,
+}) => {
   const {
     orders,
     orderPayments,
@@ -118,6 +128,15 @@ export const OrdersList: React.FC = () => {
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [formState, setFormState] = useState<FormState>(null);
+
+  // Pedido vindo do simulador de precificação: abre o formulário com o
+  // valor calculado e avisa o pai que o prefill foi consumido.
+  useEffect(() => {
+    if (externalPrefill) {
+      setFormState({ kind: "priced", prefill: externalPrefill });
+      onExternalPrefillConsumed?.();
+    }
+  }, [externalPrefill, onExternalPrefillConsumed]);
   const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentDate, setPaymentDate] = useState(today);
@@ -541,7 +560,14 @@ export const OrdersList: React.FC = () => {
       {formState && (
         <CreateOrderForm
           editing={formState.kind === "edit" ? formState.order : undefined}
-          prefill={formState.kind === "duplicate" ? formState.prefill : undefined}
+          prefill={
+            formState.kind === "duplicate" || formState.kind === "priced"
+              ? formState.prefill
+              : undefined
+          }
+          prefillTitle={
+            formState.kind === "priced" ? "Novo pedido (preço calculado)" : undefined
+          }
           onClose={() => setFormState(null)}
           onSaved={handleFormSaved}
         />

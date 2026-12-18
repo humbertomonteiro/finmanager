@@ -15,6 +15,8 @@ import { CreditSalesList } from "../../components/sections/transaction/CreditSal
 import { OrdersList } from "../../components/sections/order/OrdersList";
 import { CashClosingList } from "../../components/sections/closing/CashClosingList";
 import { SystemResetSettings } from "../../components/sections/product/SystemResetSettings";
+import { PricingPage } from "../../components/sections/pricing/PricingPage";
+import type { OrderFormPrefill } from "../../components/sections/order/CreateOrderForm";
 import { CustomersList } from "../../components/sections/customer/CustomersList";
 import { CustomerMigration } from "../../components/sections/customer/CustomerMigration";
 import { useTransaction } from "../../contexts/TransactionContext";
@@ -32,7 +34,7 @@ export type EditingData = Product | Transaction | null;
 import { MdDashboard, MdSettings } from "react-icons/md";
 import { FaBox, FaBoxes, FaClipboardList, FaCashRegister } from "react-icons/fa";
 import { GrTransaction } from "react-icons/gr";
-import { FaHandshake, FaUserGroup, FaArrowRightArrowLeft } from "react-icons/fa6";
+import { FaHandshake, FaUserGroup, FaArrowRightArrowLeft, FaTag } from "react-icons/fa6";
 
 export type ActiveViewProps =
   | "dashboard"
@@ -45,6 +47,7 @@ export type ActiveViewProps =
   | "credit-customers"
   | "orders"
   | "cash-closing"
+  | "pricing"
   | "customer-migration"
   | "system-settings";
 
@@ -64,6 +67,7 @@ const VIEW_HASHES: Partial<Record<ActiveViewProps, string>> = {
   "credit-customers": "#/clientes",
   orders: "#/pedidos",
   "cash-closing": "#/fechamento",
+  pricing: "#/precificacao",
   "customer-migration": "#/migrar-fiados",
   "system-settings": "#/configuracoes",
 };
@@ -86,6 +90,11 @@ const Dashboard: React.FC = () => {
   );
   const [correctionContext, setCorrectionContext] =
     useState<CorrectionContext | null>(null);
+  const [orderPrefill, setOrderPrefill] = useState<OrderFormPrefill | null>(null);
+  const [productPrefill, setProductPrefill] = useState<{
+    costPriceCents: number;
+    salePriceCents: number;
+  } | null>(null);
   const syncingHash = useRef(false);
 
   const { transactions, creditPayments } = useTransaction();
@@ -168,6 +177,7 @@ const Dashboard: React.FC = () => {
     setPanelOpen(false);
     setPanelType(null);
     setDataEditing(null);
+    setProductPrefill(null);
     const wasCorrection = correctionContext !== null;
     setCorrectionContext(null);
     if (wasCorrection) setActiveView("cash-closing");
@@ -248,6 +258,13 @@ const Dashboard: React.FC = () => {
       onClick: () => navigate("cash-closing"),
       showBadge: true,
     },
+    {
+      id: "pricing",
+      label: "Precificação",
+      icon: <FaTag />,
+      group: "Finanças",
+      onClick: () => navigate("pricing"),
+    },
     ...(hasLegacyFiados
       ? [
           {
@@ -287,7 +304,28 @@ const Dashboard: React.FC = () => {
       case "credit-customers":
         return <CustomersList />;
       case "orders":
-        return <OrdersList />;
+        return (
+          <OrdersList
+            externalPrefill={orderPrefill}
+            onExternalPrefillConsumed={() => setOrderPrefill(null)}
+          />
+        );
+      case "pricing":
+        return (
+          <PricingPage
+            onCreateProduct={(costPriceCents, salePriceCents) => {
+              setProductPrefill({ costPriceCents, salePriceCents });
+              setDataEditing(null);
+              setPanelType("product");
+              setPanelOpen(true);
+            }}
+            onCreateOrder={(prefill) => {
+              setOrderPrefill(prefill);
+              setActiveView("orders");
+            }}
+            onOpenSettings={() => setActiveView("system-settings")}
+          />
+        );
       case "cash-closing":
         return (
           <CashClosingList
@@ -363,6 +401,7 @@ const Dashboard: React.FC = () => {
             {panelType === "product" && (
               <CreateProductForm
                 product={dataEditing instanceof Product ? dataEditing : undefined}
+                prefill={productPrefill ?? undefined}
                 handleActiveView={(v) => {
                   closePanel();
                   setActiveView(v);
