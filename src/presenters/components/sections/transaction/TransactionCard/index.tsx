@@ -1,17 +1,11 @@
 // src/presenters/components/sections/transaction/TransactionCard/index.tsx
+// Linha de transação: a linha inteira é botão e abre o detalhe.
 import React, { useState } from "react";
 import { Transaction, PAYMENT_METHOD_LABELS } from "../../../../../domain/entities/Transaction";
-import { formatCivilDate } from "../../../../../domain/civilDate";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { TransactionDetails } from "../TransactionDetails";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./transactionCard.module.css";
-
-import { TbMoneybag, TbReportMoney } from "react-icons/tb";
-import { IoCartOutline } from "react-icons/io5";
-import { FaHandshake, FaMoneyBillTransfer } from "react-icons/fa6";
-import { FaPersonDigging } from "react-icons/fa6";
-import { GrTransaction } from "react-icons/gr";
 
 interface TransactionCardProps {
   transaction: Transaction;
@@ -21,56 +15,21 @@ interface TransactionCardProps {
 function getTypeConfig(type: string) {
   switch (type) {
     case "sale":
-      return { label: "Venda", variant: "sale", icon: <TbMoneybag />, sign: 1 };
+      return { label: "Venda", pill: "fm-pill-green", sign: 1 };
     case "credit_sale":
-      return {
-        label: "Fiado",
-        variant: "credit",
-        icon: <FaHandshake />,
-        sign: 0,
-      };
+      return { label: "Fiado", pill: "fm-pill-amber", sign: 1 };
     case "purchase":
-      return {
-        label: "Compra",
-        variant: "purchase",
-        icon: <IoCartOutline />,
-        sign: -1,
-      };
+      return { label: "Compra", pill: "fm-pill-neutral", sign: -1 };
     case "payment":
-      return {
-        label: "Pagamento",
-        variant: "payment",
-        icon: <FaMoneyBillTransfer />,
-        sign: -1,
-      };
+      return { label: "Pagamento", pill: "fm-pill-neutral", sign: -1 };
     case "aporte":
-      return {
-        label: "Aporte",
-        variant: "aporte",
-        icon: <TbReportMoney />,
-        sign: 1,
-      };
+      return { label: "Aporte", pill: "fm-pill-accent", sign: 1 };
     case "service":
-      return {
-        label: "Serviço",
-        variant: "service",
-        icon: <FaPersonDigging />,
-        sign: 1,
-      };
+      return { label: "Serviço", pill: "fm-pill-purple", sign: 1 };
     case "credit_service":
-      return {
-        label: "Serviço fiado",
-        variant: "credit_service",
-        icon: <FaPersonDigging />,
-        sign: 1,
-      };
+      return { label: "Serviço fiado", pill: "fm-pill-amber", sign: 1 };
     default:
-      return {
-        label: "Transação",
-        variant: "default",
-        icon: <GrTransaction />,
-        sign: 1,
-      };
+      return { label: "Transação", pill: "fm-pill-neutral", sign: 1 };
   }
 }
 
@@ -80,88 +39,76 @@ const TransactionCard: React.FC<TransactionCardProps> = ({
 }) => {
   const [showDetails, setShowDetails] = useState(false);
   const cfg = getTypeConfig(transaction.type);
-  const isPending =
-    (transaction.type === "credit_sale" && !transaction.isPaid) ||
-    (transaction.type === "credit_service" && !transaction.isPaid);
+  const isPending = transaction.isCredit && transaction.remainingCents > 0;
 
-  const dateStr = formatCivilDate(transaction.dateCivil);
-
-  // Build description line
-  const desc = transaction.customerName
+  const title = transaction.customerName
     ? transaction.customerName
     : transaction.description ||
       (transaction.items?.length
-        ? transaction.items.map((i) => i.name).join(", ")
+        ? transaction.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")
         : cfg.label);
 
-  const amountClass =
-    cfg.sign > 0
-      ? isPending
-        ? styles.amountPending
-        : styles.amountPositive
-      : styles.amountNegative;
+  const metaParts: string[] = [PAYMENT_METHOD_LABELS[transaction.paymentMethod]];
+  if (transaction.items?.length) {
+    metaParts.push(
+      `${transaction.items.length} ${transaction.items.length === 1 ? "item" : "itens"}`
+    );
+  }
+  if (transaction.customerName && transaction.items?.length) {
+    metaParts.push(transaction.items.map((i) => i.name).join(", "));
+  }
+  if (isPending && transaction.paidAmountCents > 0) {
+    metaParts.push(`faltam ${formatCurrency(transaction.remainingCents)}`);
+  }
 
-  const tagLabel =
-    transaction.type === "credit_sale"
-      ? transaction.isPaid
-        ? "Pago"
-        : "Pendente"
-      : cfg.label;
+  const amountClass =
+    cfg.sign < 0
+      ? styles.amountNegative
+      : isPending
+        ? styles.amountPending
+        : styles.amountPositive;
+
+  // No máximo 1 pill por linha: no fiado, a pill junta tipo e status.
+  const pillLabel = transaction.isCredit
+    ? isPending
+      ? `${cfg.label} pendente`
+      : `${cfg.label} pago`
+    : cfg.label;
+  const pillClass = transaction.isCredit
+    ? isPending
+      ? "fm-pill-amber"
+      : "fm-pill-green"
+    : cfg.pill;
 
   return (
     <>
-      <div
-        className={`${styles.card} ${isPending ? styles.cardPending : ""}`}
+      <button
+        type="button"
+        className="fm-row"
         onClick={() => setShowDetails(true)}
+        aria-haspopup="dialog"
       >
-        {/* Type badge */}
-        <div className={`${styles.badge} ${styles[cfg.variant]}`}>
-          {cfg.icon}
-        </div>
-
-        {/* Info */}
-        <div className={styles.info}>
-          <div className={styles.name} title={desc}>
-            {transaction.customerName && (
-              <span className={styles.customerIcon}>👤 </span>
-            )}
-            {desc}
-          </div>
-          <div className={styles.meta}>
-            {dateStr} · {PAYMENT_METHOD_LABELS[transaction.paymentMethod]}
-            {transaction.items?.length
-              ? ` · ${transaction.items.length} ${
-                  transaction.items.length === 1 ? "item" : "itens"
-                }`
-              : ""}
-          </div>
-        </div>
-
-        {/* Right side */}
-        <div className={styles.right}>
-          <span
-            className={`${styles.tag} ${styles["tag_" + cfg.variant]} ${
-              isPending ? styles.tagPending : ""
-            }`}
-          >
-            {tagLabel}
+        <span className="fm-row-main">
+          <span className={styles.titleLine}>
+            <span className="fm-row-title">{title}</span>
+            <span className={`fm-pill ${pillClass}`}>{pillLabel}</span>
           </span>
-          <div>
-            <div className={`${styles.amount} ${amountClass}`}>
-              {cfg.sign < 0 && "− "}
-              {formatCurrency(transaction.valueCents)}
-            </div>
-            {transaction.discountCents && transaction.discountCents > 0 ? (
-              <div className={styles.discount}>
-                -{formatCurrency(transaction.discountCents)} desc.
-              </div>
-            ) : null}
-            {transaction.type === "credit_sale" && transaction.markupApplied ? (
-              <div className={styles.markupNote}>+10% fiado</div>
-            ) : null}
-          </div>
-        </div>
-      </div>
+          <span className="fm-row-meta">{metaParts.join(" · ")}</span>
+        </span>
+        <span className="fm-row-side">
+          <span className={`fm-row-value ${amountClass}`}>
+            {cfg.sign < 0 ? `− ${formatCurrency(transaction.valueCents)}` : formatCurrency(transaction.valueCents)}
+          </span>
+          {transaction.discountCents && transaction.discountCents > 0 ? (
+            <span className="fm-row-subvalue">
+              − {formatCurrency(transaction.discountCents)} desc.
+            </span>
+          ) : null}
+          {transaction.type === "credit_sale" && transaction.markupApplied ? (
+            <span className="fm-row-subvalue">+10% fiado</span>
+          ) : null}
+        </span>
+      </button>
 
       {showDetails && (
         <TransactionDetails

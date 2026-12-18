@@ -265,6 +265,9 @@ describe("fila de produção — selos, ordem e busca", () => {
     expect(summary.inProductionCount).toBe(1);
     expect(summary.readyCount).toBe(1);
     expect(summary.waitingDepositCount).toBe(1);
+    // "Em andamento" = aguardando sinal + em produção + prontos (sem
+    // entregues nem cancelados).
+    expect(summary.inProgressCount).toBe(3);
     expect(ordersDueThisWeek(orders, today).map((o) => o.id)).toEqual(["1", "2"]);
   });
 });

@@ -1,3 +1,6 @@
+// src/presenters/components/sections/order/OrdersList/index.tsx
+// Pedidos da gráfica: status como elemento principal, uma ação primária
+// por status e secundárias como botões de texto no detalhe.
 import { useMemo, useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useOrders } from "../../../../contexts/OrderContext";
@@ -12,6 +15,7 @@ import { useSettings } from "../../../../contexts/SettingsContext";
 import {
   ORDER_STATUS_LABELS,
   type GraphicOrder,
+  type OrderStatus,
 } from "../../../../../domain/entities/GraphicOrder";
 import type { OrderPayment } from "../../../../../domain/entities/OrderPayment";
 import type { ReceiptPaymentMethod } from "../../../../../domain/entities/CreditPayment";
@@ -43,8 +47,11 @@ import {
 } from "../../../../../domain/services/receipt";
 import { shareReceiptImage } from "../../../../../infrastructure/receipt/receiptImage";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { formatCount } from "../../../../../utils/formatNumber";
 import { CreateOrderForm, type OrderFormPrefill } from "../CreateOrderForm";
+import { EmptyState } from "../../../shared/EmptyState";
 import styles from "./ordersList.module.css";
+import { FaWhatsapp } from "react-icons/fa6";
 
 const RECEIPT_METHODS: ReceiptPaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
 
@@ -56,6 +63,15 @@ const FILTERS: { id: OrderQueueFilter; label: string }[] = [
   { id: "entregue", label: "Entregues" },
   { id: "cancelado", label: "Cancelados" },
 ];
+
+const STATUS_PILLS: Record<OrderStatus, string> = {
+  novo: "fm-pill-accent",
+  aguardando_sinal: "fm-pill-amber",
+  em_producao: "fm-pill-purple",
+  pronto: "fm-pill-green",
+  entregue: "fm-pill-neutral",
+  cancelado: "fm-pill-red",
+};
 
 function formatMoment(iso: string): string {
   const date = new Date(iso);
@@ -115,6 +131,14 @@ export const OrdersList: React.FC = () => {
     const filtered = orders.filter((order) => matchesOrderFilter(order, filter));
     return sortOrdersQueue(searchOrders(filtered, search));
   }, [orders, filter, search]);
+
+  const visibleReceivable = useMemo(
+    () =>
+      visibleOrders
+        .filter((o) => o.isOpen)
+        .reduce((s, o) => s + o.remainingCents, 0),
+    [visibleOrders]
+  );
 
   const paymentsForOrder = (orderId: string) =>
     orderPayments.filter((p) => p.orderId === orderId);
@@ -368,45 +392,52 @@ export const OrdersList: React.FC = () => {
     ? orders.find((o) => o.id === receipt.orderId)
     : undefined;
 
+  const clearFilters = () => {
+    setSearch("");
+    setFilter("todos");
+  };
+
   return (
     <div className={styles.container}>
-      <div className={styles.summaryGrid}>
-        <div className={`${styles.summaryCard} ${styles.summaryPending}`}>
-          <div className={styles.summaryLabel}>A receber de pedidos</div>
-          <div className={`${styles.summaryCount} ${styles.countPending}`}>
+      {/* Resumo compacto em uma faixa */}
+      <div className={styles.summaryStrip}>
+        <div className={styles.summaryItem}>
+          <span className={styles.summaryLabel}>A receber de pedidos</span>
+          <span className={`${styles.summaryValue} ${styles.amber}`}>
             {formatCurrency(summary.receivableCents)}
-          </div>
-          <div className={styles.summaryAmount}>
-            {summary.receivableCount}{" "}
+          </span>
+          <span className={styles.summarySub}>
+            {formatCount(summary.receivableCount)}{" "}
             {summary.receivableCount === 1 ? "pedido em aberto" : "pedidos em aberto"}
-          </div>
+          </span>
         </div>
-        <div className={`${styles.summaryCard} ${summary.overdueCount > 0 ? styles.summaryOverdue : ""}`}>
-          <div className={styles.summaryLabel}>Entregas esta semana</div>
-          <div className={`${styles.summaryCount} ${summary.overdueCount > 0 ? styles.countOverdue : ""}`}>
-            {summary.dueThisWeekCount}
-          </div>
-          <div className={styles.summaryAmount}>
+        <div className={styles.summaryItem}>
+          <span className={styles.summaryLabel}>Em andamento</span>
+          <span className={styles.summaryValue}>
+            {formatCount(summary.inProgressCount)}
+          </span>
+          <span className={styles.summarySub}>
+            {formatCount(summary.waitingDepositCount)} aguardando sinal ·{" "}
+            {formatCount(summary.inProductionCount)} em produção ·{" "}
+            {formatCount(summary.readyCount)} prontos
+          </span>
+        </div>
+        <div className={styles.summaryItem}>
+          <span className={styles.summaryLabel}>Entregas esta semana</span>
+          <span className={`${styles.summaryValue} ${summary.overdueCount > 0 ? styles.red : ""}`}>
+            {formatCount(summary.dueThisWeekCount)}
+          </span>
+          <span className={styles.summarySub}>
             {summary.overdueCount > 0
-              ? `${summary.overdueCount} ${summary.overdueCount === 1 ? "atrasado" : "atrasados"}`
+              ? `${formatCount(summary.overdueCount)} ${summary.overdueCount === 1 ? "atrasado" : "atrasados"}`
               : "nenhum atrasado"}
-          </div>
-        </div>
-        <div className={styles.summaryCard}>
-          <div className={styles.summaryLabel}>Na fila</div>
-          <div className={styles.summaryCount}>
-            {summary.inProductionCount + summary.readyCount}
-          </div>
-          <div className={styles.summaryAmount}>
-            {summary.inProductionCount} em produção · {summary.readyCount} prontos ·{" "}
-            {summary.waitingDepositCount} aguardando sinal
-          </div>
+          </span>
         </div>
       </div>
 
       {feedback && (
         <p
-          className={`${styles.feedback} ${feedback.ok ? styles.feedbackOk : styles.feedbackError}`}
+          className={`fm-feedback ${feedback.ok ? "fm-feedback-ok" : "fm-feedback-error"}`}
           role="status"
         >
           {feedback.message}
@@ -417,7 +448,7 @@ export const OrdersList: React.FC = () => {
         <section className={styles.receiptPanel} aria-label="Recibo do pagamento">
           <div>
             <strong>{receipt.payment.isDeposit ? "Recibo do sinal" : "Recibo do pagamento"}</strong>
-            <p className={styles.hint}>
+            <p className="fm-hint">
               {formatCurrency(receipt.payment.amountCents)} de {receipt.payment.customerName} em{" "}
               {formatCivilDate(receipt.payment.dateCivil)} via{" "}
               {PAYMENT_METHOD_LABELS[receipt.payment.paymentMethod as PaymentMethod]}.{" "}
@@ -426,49 +457,40 @@ export const OrdersList: React.FC = () => {
                 : "Pedido quitado."}
             </p>
           </div>
-          <div className={styles.receiptActions}>
+          <div className="fm-actions">
             {(() => {
               const url = receiptTextUrl(receipt.payment, receiptOrder);
               return url ? (
-                <a className={styles.btnWhats} href={url} target="_blank" rel="noreferrer">
-                  Recibo em texto (WhatsApp)
+                <a className="fm-btn fm-btn-whats-outline" href={url} target="_blank" rel="noreferrer">
+                  <FaWhatsapp /> Recibo em texto
                 </a>
               ) : (
-                <span className={styles.hint}>Sem telefone válido para o recibo em texto.</span>
+                <span className="fm-hint">Sem telefone válido para o recibo em texto.</span>
               );
             })()}
             <button
               type="button"
-              className={styles.btnSecondary}
+              className="fm-btn fm-btn-secondary"
               disabled={busy === `receipt-${receipt.payment.id}`}
               onClick={() => handleReceiptImage(receipt.payment, receiptOrder)}
             >
               {busy === `receipt-${receipt.payment.id}` ? "Gerando imagem…" : "Recibo em imagem"}
             </button>
-            <button type="button" className={styles.btnGhost} onClick={() => setReceipt(null)}>
+            <button type="button" className="fm-btn fm-btn-ghost" onClick={() => setReceipt(null)}>
               Fechar
             </button>
           </div>
         </section>
       )}
 
+      {/* Controles */}
       <div className={styles.controls}>
-        <div className={styles.tabs} role="tablist" aria-label="Pedidos">
-          {FILTERS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              role="tab"
-              aria-selected={filter === f.id}
-              className={`${styles.tab} ${filter === f.id ? styles.tabActive : ""}`}
-              onClick={() => setFilter(f.id)}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-        <div className={styles.controlsRight}>
-          <div className={styles.searchBox}>
+        <div className={styles.controlsTop}>
+          <div className="fm-search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.35-4.35" />
+            </svg>
             <input
               type="search"
               placeholder="Buscar cliente ou pedido..."
@@ -476,15 +498,41 @@ export const OrdersList: React.FC = () => {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            {search && (
+              <button className="fm-search-clear" onClick={() => setSearch("")} aria-label="Limpar busca">×</button>
+            )}
           </div>
           <button
             type="button"
-            className={styles.btnPrimary}
+            className="fm-btn fm-btn-primary"
             onClick={() => setFormState({ kind: "create" })}
           >
             Novo pedido
           </button>
         </div>
+        <div className="fm-chips" role="group" aria-label="Filtrar pedidos por status">
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`fm-chip ${filter === f.id ? "fm-chip-active" : ""}`}
+              aria-pressed={filter === f.id}
+              onClick={() => setFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="fm-totalsbar" role="status">
+        <span>
+          <strong>{formatCount(visibleOrders.length)}</strong>{" "}
+          {visibleOrders.length === 1 ? "pedido" : "pedidos"}
+        </span>
+        <span>
+          A receber <strong>{formatCurrency(visibleReceivable)}</strong>
+        </span>
       </div>
 
       {formState && (
@@ -497,22 +545,25 @@ export const OrdersList: React.FC = () => {
       )}
 
       {visibleOrders.length === 0 ? (
-        <div className={styles.empty}>
-          <div className={styles.emptyTitle}>
-            {search
-              ? `Nenhum pedido para "${search}"`
-              : orders.length === 0
-                ? "Nenhum pedido ainda"
-                : "Nenhum pedido neste filtro"}
-          </div>
-          <div className={styles.emptySub}>
-            {orders.length === 0
-              ? "Crie o primeiro pedido da gráfica com o botão Novo pedido."
-              : "Tente outro filtro ou outra busca."}
-          </div>
-        </div>
+        orders.length === 0 ? (
+          <EmptyState
+            variant="first"
+            title="Nenhum pedido ainda"
+            text="Crie o primeiro pedido da gráfica para começar a fila."
+            actionLabel="Novo pedido"
+            onAction={() => setFormState({ kind: "create" })}
+          />
+        ) : (
+          <EmptyState
+            variant="no-results"
+            title={search ? `Nenhum pedido para "${search}"` : "Nenhum pedido neste filtro"}
+            text="Limpe a busca ou troque o filtro de status."
+            actionLabel="Limpar busca e filtros"
+            onAction={clearFilters}
+          />
+        )
       ) : (
-        <div className={styles.list}>
+        <div className="fm-list">
           {visibleOrders.map((order) => {
             const expanded = expandedId === order.id;
             const urgency = deliveryUrgency(order, today);
@@ -529,313 +580,345 @@ export const OrdersList: React.FC = () => {
             const parsedCents = tryParseMoneyToCents(paymentAmount);
             const paymentTooBig =
               paymentOpen && parsedCents !== null && parsedCents > order.remainingCents;
+
+            // Uma ação primária por status.
+            const primaryAction = (() => {
+              if (!order.isOpen) return null;
+              if (order.isWaitingDeposit && !order.hasDeposit) {
+                return {
+                  label: "Registrar sinal",
+                  onClick: () =>
+                    paymentOpen ? setPaymentOrderId(null) : openPaymentPanel(order),
+                };
+              }
+              if (order.canStartProduction()) {
+                return {
+                  label: "Iniciar produção",
+                  disabled: busy === `prod-${order.id}`,
+                  onClick: () =>
+                    runAction(
+                      `prod-${order.id}`,
+                      () => startProduction(order.id!),
+                      "Produção iniciada."
+                    ),
+                };
+              }
+              if (order.status === "em_producao") {
+                return {
+                  label: "Marcar pronto",
+                  disabled: busy === `ready-${order.id}`,
+                  onClick: () =>
+                    runAction(
+                      `ready-${order.id}`,
+                      () => markReady(order.id!),
+                      "Pedido pronto para retirada."
+                    ),
+                };
+              }
+              if (order.status === "pronto") {
+                if (order.remainingCents > 0) {
+                  return {
+                    label: "Registrar pagamento",
+                    onClick: () =>
+                      paymentOpen ? setPaymentOrderId(null) : openPaymentPanel(order),
+                  };
+                }
+                return {
+                  label: "Entregar",
+                  disabled: busy === `deliver-${order.id}`,
+                  onClick: () => handleDeliver(order),
+                };
+              }
+              if (order.remainingCents > 0) {
+                return {
+                  label: "Registrar pagamento",
+                  onClick: () =>
+                    paymentOpen ? setPaymentOrderId(null) : openPaymentPanel(order),
+                };
+              }
+              return null;
+            })();
+
             return (
-              <article
-                key={order.id}
-                className={`${styles.card} ${urgency === "overdue" ? styles.cardOverdue : ""} ${order.status === "entregue" ? styles.cardDone : ""} ${order.status === "cancelado" ? styles.cardCancelled : ""}`}
-              >
+              <div key={order.id} className="fm-list-item">
                 <button
                   type="button"
-                  className={styles.orderToggle}
+                  className="fm-row"
                   aria-expanded={expanded}
                   onClick={() => setExpandedId(expanded ? null : order.id!)}
                 >
-                  <span className={styles.orderInfo}>
-                    <span className={styles.orderTitle}>{order.title}</span>
-                    <span className={styles.cardDate}>
+                  <span className="fm-row-main">
+                    <span className={styles.titleLine}>
+                      <span className={`fm-pill fm-pill-lg ${STATUS_PILLS[order.status]}`}>
+                        {ORDER_STATUS_LABELS[order.status]}
+                      </span>
+                      {order.isOpen && (
+                        <span
+                          className={`fm-pill ${
+                            urgency === "overdue"
+                              ? "fm-pill-red"
+                              : urgency === "today" || urgency === "tomorrow"
+                                ? "fm-pill-amber"
+                                : "fm-pill-neutral"
+                          }`}
+                        >
+                          {deliveryLabel(order, today)}
+                        </span>
+                      )}
+                    </span>
+                    <span className="fm-row-title">{order.title}</span>
+                    <span className="fm-row-meta">
                       {order.customerName} · entregar até {formatCivilDate(order.deliveryDateCivil)}
                     </span>
-                  </span>
-                  <span className={styles.orderRight}>
-                    <span
-                      className={
-                        urgency === "overdue"
-                          ? styles.badgeOverdue
-                          : urgency === "today" || urgency === "tomorrow"
-                            ? styles.badgeDue
-                            : styles.badgeStatus
-                      }
-                    >
-                      {order.isOpen ? deliveryLabel(order, today) : ORDER_STATUS_LABELS[order.status]}
-                    </span>
-                    <span className={styles.statusLabel}>{ORDER_STATUS_LABELS[order.status]}</span>
-                    <span className={styles.amount}>
+                    <span className={styles.balanceLine}>
                       {order.isOpen && order.remainingCents > 0
-                        ? `${formatCurrency(order.remainingCents)} a receber`
+                        ? `Falta receber ${formatCurrency(order.remainingCents)} de ${formatCurrency(order.totalCents)}`
+                        : order.status === "cancelado" && order.paidAmountCents > 0
+                          ? `Cancelado · sinal retido de ${formatCurrency(order.paidAmountCents)}`
+                          : `Pago · ${formatCurrency(order.totalCents)}`}
+                    </span>
+                  </span>
+                  <span className="fm-row-side">
+                    <span className="fm-row-value">
+                      {order.isOpen && order.remainingCents > 0
+                        ? formatCurrency(order.remainingCents)
                         : formatCurrency(order.totalCents)}
                     </span>
-                    {order.paidAmountCents > 0 && order.isOpen && (
-                      <span className={styles.cardDate}>
-                        recebido {formatCurrency(order.paidAmountCents)} de {formatCurrency(order.totalCents)}
-                      </span>
-                    )}
                   </span>
                 </button>
 
-                {order.lastReadyNoticeAt && order.status === "pronto" && (
-                  <p className={styles.noticeInfo}>
-                    Aviso de pedido pronto enviado em {formatMoment(order.lastReadyNoticeAt)}
-                  </p>
-                )}
-                {order.status === "cancelado" && order.paidAmountCents > 0 && (
-                  <p className={styles.noticeInfo}>
-                    Cancelado com sinal retido de {formatCurrency(order.paidAmountCents)}.
-                  </p>
-                )}
-                {order.isWaitingDeposit && (
-                  <p className={styles.noticeInfo}>
-                    Produção liberada depois do sinal. Registre o sinal para começar.
-                  </p>
-                )}
-                {order.status === "pronto" && order.remainingCents > 0 && (
-                  <p className={styles.noticeInfo}>
-                    Faltam {formatCurrency(order.remainingCents)} para entregar — a
-                    entrega só libera com o valor total recebido.
-                  </p>
-                )}
+                {expanded && (
+                  <div className="fm-detail">
+                    {order.lastReadyNoticeAt && order.status === "pronto" && (
+                      <p className="fm-hint">
+                        Aviso de pedido pronto enviado em {formatMoment(order.lastReadyNoticeAt)}
+                      </p>
+                    )}
+                    {order.isWaitingDeposit && !order.hasDeposit && (
+                      <p className="fm-hint">
+                        Produção liberada depois do sinal. Registre o sinal para começar.
+                      </p>
+                    )}
+                    {order.status === "pronto" && order.remainingCents > 0 && (
+                      <p className="fm-hint">
+                        Faltam {formatCurrency(order.remainingCents)} para entregar — a
+                        entrega só libera com o valor total recebido.
+                      </p>
+                    )}
 
-                <div className={styles.orderActions}>
-                  {order.isOpen && order.remainingCents > 0 && (
-                    <button
-                      type="button"
-                      className={styles.btnPay}
-                      onClick={() =>
-                        paymentOpen ? setPaymentOrderId(null) : openPaymentPanel(order)
-                      }
-                    >
-                      {order.hasDeposit ? "Registrar pagamento" : "Registrar sinal"}
-                    </button>
-                  )}
-                  {order.status === "novo" && (
-                    <button
-                      type="button"
-                      className={styles.btnSecondary}
-                      disabled={busy === `await-${order.id}`}
-                      onClick={() =>
-                        runAction(
-                          `await-${order.id}`,
-                          () => markAwaitingDeposit(order.id!),
-                          "Pedido aguardando o sinal do cliente."
-                        )
-                      }
-                    >
-                      Aguardar sinal
-                    </button>
-                  )}
-                  {order.canStartProduction() && (
-                    <button
-                      type="button"
-                      className={styles.btnSecondary}
-                      disabled={busy === `prod-${order.id}`}
-                      onClick={() =>
-                        runAction(
-                          `prod-${order.id}`,
-                          () => startProduction(order.id!),
-                          "Produção iniciada."
-                        )
-                      }
-                    >
-                      Iniciar produção
-                    </button>
-                  )}
-                  {order.status === "em_producao" && (
-                    <button
-                      type="button"
-                      className={styles.btnSecondary}
-                      disabled={busy === `ready-${order.id}`}
-                      onClick={() =>
-                        runAction(
-                          `ready-${order.id}`,
-                          () => markReady(order.id!),
-                          "Pedido pronto para retirada."
-                        )
-                      }
-                    >
-                      Marcar pronto
-                    </button>
-                  )}
-                  {order.status === "pronto" && (
-                    <>
-                      {phoneDigits ? (
-                        <a
-                          className={styles.btnWhats}
-                          href={buildWhatsAppUrl(phoneDigits, readyMessage)}
-                          target="_blank"
-                          rel="noreferrer"
-                          onClick={() => handleReadyNoticeClick(order)}
+                    {/* Primária + secundárias */}
+                    <div className="fm-actions">
+                      {primaryAction && (
+                        <button
+                          type="button"
+                          className="fm-btn fm-btn-primary"
+                          disabled={primaryAction.disabled}
+                          onClick={primaryAction.onClick}
                         >
-                          Avisar no WhatsApp
-                        </a>
-                      ) : (
-                        <span className={styles.hint}>
-                          Cadastre o telefone do cliente para avisar no WhatsApp.
-                        </span>
+                          {primaryAction.label}
+                        </button>
+                      )}
+                      {order.status === "pronto" &&
+                        (phoneDigits ? (
+                          <a
+                            className="fm-btn fm-btn-whats-outline"
+                            href={buildWhatsAppUrl(phoneDigits, readyMessage)}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={() => handleReadyNoticeClick(order)}
+                          >
+                            <FaWhatsapp /> Avisar no WhatsApp
+                          </a>
+                        ) : (
+                          <span className="fm-hint">
+                            Cadastre o telefone do cliente para avisar no WhatsApp.
+                          </span>
+                        ))}
+                      {order.status === "novo" && (
+                        <button
+                          type="button"
+                          className="fm-btn fm-btn-secondary"
+                          disabled={busy === `await-${order.id}`}
+                          onClick={() =>
+                            runAction(
+                              `await-${order.id}`,
+                              () => markAwaitingDeposit(order.id!),
+                              "Pedido aguardando o sinal do cliente."
+                            )
+                          }
+                        >
+                          Aguardar sinal
+                        </button>
+                      )}
+                      {order.isOpen &&
+                        order.remainingCents > 0 &&
+                        primaryAction?.label !== "Registrar pagamento" &&
+                        primaryAction?.label !== "Registrar sinal" && (
+                          <button
+                            type="button"
+                            className="fm-btn fm-btn-secondary"
+                            onClick={() =>
+                              paymentOpen ? setPaymentOrderId(null) : openPaymentPanel(order)
+                            }
+                          >
+                            Registrar pagamento
+                          </button>
+                        )}
+                      {order.isOpen && (
+                        <button
+                          type="button"
+                          className="fm-btn fm-btn-ghost"
+                          onClick={() => setFormState({ kind: "edit", order })}
+                        >
+                          Editar
+                        </button>
                       )}
                       <button
                         type="button"
-                        className={styles.btnPrimary}
-                        disabled={busy === `deliver-${order.id}`}
-                        onClick={() => handleDeliver(order)}
+                        className="fm-btn fm-btn-ghost"
+                        onClick={() =>
+                          setFormState({
+                            kind: "duplicate",
+                            prefill: {
+                              customerId: order.customerId,
+                              customerName: order.customerName,
+                              title: order.title,
+                              items: order.items,
+                              totalCents: order.totalCents,
+                              costCents: order.costCents,
+                              notes: order.notes,
+                            },
+                          })
+                        }
                       >
-                        Entregar
+                        Repetir pedido
                       </button>
-                    </>
-                  )}
-                  {order.isOpen && (
-                    <button
-                      type="button"
-                      className={styles.btnGhost}
-                      onClick={() => setFormState({ kind: "edit", order })}
-                    >
-                      Editar
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={styles.btnGhost}
-                    onClick={() =>
-                      setFormState({
-                        kind: "duplicate",
-                        prefill: {
-                          customerId: order.customerId,
-                          customerName: order.customerName,
-                          title: order.title,
-                          items: order.items,
-                          totalCents: order.totalCents,
-                          costCents: order.costCents,
-                          notes: order.notes,
-                        },
-                      })
-                    }
-                  >
-                    Repetir pedido
-                  </button>
-                  {order.isOpen && (
-                    <button
-                      type="button"
-                      className={styles.btnGhostDanger}
-                      disabled={busy === `cancel-${order.id}`}
-                      onClick={() => handleCancel(order)}
-                    >
-                      Cancelar
-                    </button>
-                  )}
-                </div>
-
-                {paymentOpen && (
-                  <form
-                    className={styles.paymentPanel}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      handleRegisterPayment(order);
-                    }}
-                  >
-                    <div className={styles.paymentFields}>
-                      <div className={styles.field}>
-                        <label className={styles.label} htmlFor={`pay-amount-${order.id}`}>
-                          {order.hasDeposit ? "Valor recebido (R$)" : "Valor do sinal (R$)"}
-                        </label>
-                        <input
-                          id={`pay-amount-${order.id}`}
-                          className={styles.input}
-                          inputMode="decimal"
-                          placeholder={order.hasDeposit ? "" : "Valor livre"}
-                          value={paymentAmount}
-                          onChange={(e) => setPaymentAmount(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <div className={styles.field}>
-                        <label className={styles.label} htmlFor={`pay-date-${order.id}`}>
-                          Data do recebimento
-                        </label>
-                        <input
-                          id={`pay-date-${order.id}`}
-                          className={styles.input}
-                          type="date"
-                          value={paymentDate}
-                          max={today}
-                          onChange={(e) => setPaymentDate(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <div className={styles.field}>
-                        <label className={styles.label} htmlFor={`pay-method-${order.id}`}>
-                          Recebido via
-                        </label>
-                        <select
-                          id={`pay-method-${order.id}`}
-                          className={styles.input}
-                          value={paymentMethod}
-                          onChange={(e) => setPaymentMethod(e.target.value as ReceiptPaymentMethod)}
+                      {order.isOpen && (
+                        <button
+                          type="button"
+                          className="fm-btn fm-btn-danger-text"
+                          disabled={busy === `cancel-${order.id}`}
+                          onClick={() => handleCancel(order)}
                         >
-                          {RECEIPT_METHODS.map((method) => (
-                            <option key={method} value={method}>
-                              {PAYMENT_METHOD_LABELS[method]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                          Cancelar
+                        </button>
+                      )}
                     </div>
-                    {isLocked(paymentDate) && (
-                      <CorrectionReasonField
-                        lockedDateCivil={paymentDate}
-                        closingDateCivil={lockingClosing(paymentDate)?.dateCivil}
-                        value={paymentCorrectionReason}
-                        onChange={setPaymentCorrectionReason}
-                        id={`order-pay-correction-${order.id}`}
-                      />
-                    )}
-                    <p className={styles.hint}>
-                      Saldo atual: {formatCurrency(order.remainingCents)}
-                      {parsedCents !== null && parsedCents > 0 && !paymentTooBig
-                        ? ` · depois deste pagamento: ${formatCurrency(order.remainingCents - parsedCents)}`
-                        : ""}
-                    </p>
-                    {paymentTooBig && (
-                      <p className={styles.inlineError}>
-                        O valor é maior que o saldo do pedido. Confira o valor recebido.
-                      </p>
-                    )}
-                    <div className={styles.paymentActions}>
-                      <button
-                        type="submit"
-                        className={styles.btnPay}
-                        disabled={busy === `pay-${order.id}` || paymentTooBig}
-                      >
-                        {busy === `pay-${order.id}` ? "Registrando…" : "Confirmar pagamento"}
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.btnGhost}
-                        onClick={() => setPaymentOrderId(null)}
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  </form>
-                )}
 
-                {expanded && (
-                  <div className={styles.expanded}>
+                    {paymentOpen && (
+                      <form
+                        className={styles.paymentPanel}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleRegisterPayment(order);
+                        }}
+                      >
+                        <div className={styles.paymentFields}>
+                          <div>
+                            <label className="fm-field-label" htmlFor={`pay-amount-${order.id}`}>
+                              {order.hasDeposit ? "Valor recebido (R$)" : "Valor do sinal (R$)"}
+                            </label>
+                            <input
+                              id={`pay-amount-${order.id}`}
+                              inputMode="decimal"
+                              placeholder={order.hasDeposit ? "" : "Valor livre"}
+                              value={paymentAmount}
+                              onChange={(e) => setPaymentAmount(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label className="fm-field-label" htmlFor={`pay-date-${order.id}`}>
+                              Data do recebimento
+                            </label>
+                            <input
+                              id={`pay-date-${order.id}`}
+                              type="date"
+                              value={paymentDate}
+                              max={today}
+                              onChange={(e) => setPaymentDate(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label className="fm-field-label" htmlFor={`pay-method-${order.id}`}>
+                              Recebido via
+                            </label>
+                            <select
+                              id={`pay-method-${order.id}`}
+                              value={paymentMethod}
+                              onChange={(e) => setPaymentMethod(e.target.value as ReceiptPaymentMethod)}
+                            >
+                              {RECEIPT_METHODS.map((method) => (
+                                <option key={method} value={method}>
+                                  {PAYMENT_METHOD_LABELS[method]}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        {isLocked(paymentDate) && (
+                          <CorrectionReasonField
+                            lockedDateCivil={paymentDate}
+                            closingDateCivil={lockingClosing(paymentDate)?.dateCivil}
+                            value={paymentCorrectionReason}
+                            onChange={setPaymentCorrectionReason}
+                            id={`order-pay-correction-${order.id}`}
+                          />
+                        )}
+                        <p className="fm-hint">
+                          Saldo atual: {formatCurrency(order.remainingCents)}
+                          {parsedCents !== null && parsedCents > 0 && !paymentTooBig
+                            ? ` · depois deste pagamento: ${formatCurrency(order.remainingCents - parsedCents)}`
+                            : ""}
+                        </p>
+                        {paymentTooBig && (
+                          <p className="fm-feedback fm-feedback-error">
+                            O valor é maior que o saldo do pedido. Confira o valor recebido.
+                          </p>
+                        )}
+                        <div className="fm-actions">
+                          <button
+                            type="submit"
+                            className="fm-btn fm-btn-green"
+                            disabled={busy === `pay-${order.id}` || paymentTooBig}
+                          >
+                            {busy === `pay-${order.id}` ? "Registrando…" : "Confirmar pagamento"}
+                          </button>
+                          <button
+                            type="button"
+                            className="fm-btn fm-btn-ghost"
+                            onClick={() => setPaymentOrderId(null)}
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
                     {order.items.length > 0 && (
-                      <div className={styles.itemsList}>
+                      <div>
+                        <div className={styles.listTitle}>Itens</div>
                         {order.items.map((item, index) => (
-                          <div key={index} className={styles.itemRow}>
-                            <span>
+                          <div key={index} className="fm-kv">
+                            <span className="fm-kv-label">
                               {item.quantity}× {item.description}
                             </span>
-                            <span>{formatCurrency(item.quantity * item.unitPriceCents)}</span>
+                            <span className="fm-kv-value">
+                              {formatCurrency(item.quantity * item.unitPriceCents)}
+                            </span>
                           </div>
                         ))}
-                        <div className={`${styles.itemRow} ${styles.itemTotal}`}>
-                          <span>Total do pedido</span>
-                          <span>{formatCurrency(order.totalCents)}</span>
+                        <div className="fm-kv">
+                          <span className="fm-kv-label">
+                            <strong>Total do pedido</strong>
+                          </span>
+                          <span className="fm-kv-value">{formatCurrency(order.totalCents)}</span>
                         </div>
                       </div>
                     )}
-                    {order.notes && <p className={styles.notes}>{order.notes}</p>}
-                    <p className={styles.cardDate}>
+                    {order.notes && <p className="fm-hint">{order.notes}</p>}
+                    <p className="fm-hint">
                       Criado em {formatCivilDate(order.createdCivil)}
                       {order.deliveredAtCivil
                         ? ` · entregue em ${formatCivilDate(order.deliveredAtCivil)}`
@@ -849,31 +932,31 @@ export const OrdersList: React.FC = () => {
                     </p>
 
                     {payments.length > 0 && (
-                      <div className={styles.history}>
-                        <h3 className={styles.historyTitle}>Pagamentos</h3>
+                      <div>
+                        <div className={styles.listTitle}>Pagamentos</div>
                         {payments.map((payment) => {
                           const textUrl = receiptTextUrl(payment, order);
                           return (
                             <div key={payment.id} className={styles.historyRow}>
-                              <div>
-                                <div className={styles.historyMain}>
+                              <div className="fm-row-main">
+                                <div className="fm-row-title">
                                   {formatCurrency(payment.amountCents)} ·{" "}
                                   {formatCivilDate(payment.dateCivil)} ·{" "}
                                   {PAYMENT_METHOD_LABELS[payment.paymentMethod as PaymentMethod]}
                                   {payment.isDeposit ? " · sinal" : ""}
                                   {payment.status === "reversed" ? " · desfeito" : ""}
                                 </div>
-                                <div className={styles.cardDate}>
+                                <div className="fm-row-meta">
                                   {payment.remainingAfterCents > 0
                                     ? `Saldo depois: ${formatCurrency(payment.remainingAfterCents)}`
                                     : "Quitou o pedido"}
                                 </div>
                               </div>
                               {payment.isActive && (
-                                <div className={styles.historyActions}>
+                                <div className="fm-actions">
                                   {textUrl && (
                                     <a
-                                      className={styles.btnGhost}
+                                      className="fm-btn fm-btn-ghost fm-btn-sm"
                                       href={textUrl}
                                       target="_blank"
                                       rel="noreferrer"
@@ -883,7 +966,7 @@ export const OrdersList: React.FC = () => {
                                   )}
                                   <button
                                     type="button"
-                                    className={styles.btnGhost}
+                                    className="fm-btn fm-btn-ghost fm-btn-sm"
                                     disabled={busy === `receipt-${payment.id}`}
                                     onClick={() => handleReceiptImage(payment, order)}
                                   >
@@ -891,7 +974,7 @@ export const OrdersList: React.FC = () => {
                                   </button>
                                   <button
                                     type="button"
-                                    className={styles.btnGhostDanger}
+                                    className="fm-btn fm-btn-danger-text fm-btn-sm"
                                     disabled={busy === `undo-${payment.id}`}
                                     onClick={() => handleUndoPayment(payment)}
                                   >
@@ -906,18 +989,20 @@ export const OrdersList: React.FC = () => {
                     )}
 
                     {order.paymentIds.length === 0 && (
-                      <button
-                        type="button"
-                        className={styles.btnGhostDanger}
-                        disabled={busy === `delete-${order.id}`}
-                        onClick={() => handleDelete(order)}
-                      >
-                        Excluir pedido
-                      </button>
+                      <div className="fm-actions">
+                        <button
+                          type="button"
+                          className="fm-btn fm-btn-danger-text"
+                          disabled={busy === `delete-${order.id}`}
+                          onClick={() => handleDelete(order)}
+                        >
+                          Excluir pedido
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
-              </article>
+              </div>
             );
           })}
         </div>

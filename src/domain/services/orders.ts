@@ -97,6 +97,8 @@ export interface OrdersSummary {
   inProductionCount: number;
   waitingDepositCount: number;
   readyCount: number;
+  /** Em andamento: aguardando sinal + em produção + prontos. */
+  inProgressCount: number;
 }
 
 export function summarizeOrders(
@@ -133,6 +135,7 @@ export function summarizeOrders(
     inProductionCount,
     waitingDepositCount,
     readyCount,
+    inProgressCount: waitingDepositCount + inProductionCount + readyCount,
   };
 }
 

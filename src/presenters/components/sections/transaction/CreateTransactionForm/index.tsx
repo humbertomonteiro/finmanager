@@ -1,4 +1,6 @@
 // src/presenters/components/sections/transaction/CreateTransactionForm/index.tsx
+// Painel de novo registro ('+'): grade de tipos, formulário por seções e
+// rodapé fixo com o total ao vivo e Salvar sempre visível.
 import React, { useState, useEffect, useMemo } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useTransaction } from "../../../../contexts/TransactionContext";
@@ -19,8 +21,12 @@ import {
 } from "../../../../../domain/money";
 import type { ProductPriceUpdate } from "../../../../../domain/interfaces/TransactionRepositoryInterface";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { formatPercent } from "../../../../../utils/formatNumber";
 import { Product } from "../../../../../domain/entities/Product";
-import { ProductSearchInput } from "../../product/ProductSearchInput";
+import {
+  ProductSearchInput,
+  type NewProductInput,
+} from "../../product/ProductSearchInput";
 import { TransactionItemsList } from "../TransactionItemsList";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./createTransactionForm.module.css";
@@ -29,20 +35,23 @@ import { CustomerSearchInput } from "../../customer/CustomerSearchInput";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { useOrders } from "../../../../contexts/OrderContext";
 import { CreateOrderForm } from "../../order/CreateOrderForm";
+import { CreateProductForm } from "../../product/CreateProductForm";
 import { rankRecentCustomerIds } from "../../../../../domain/services/customerSearch";
+import { rankRecentProductIds } from "../../../../../domain/services/productSearch";
 import { useSettings } from "../../../../contexts/SettingsContext";
 import { useClosing } from "../../../../contexts/ClosingContext";
 import { CorrectionReasonField } from "../../closing/CorrectionReason";
 import { Customer } from "../../../../../domain/entities/Customer";
-import { GrTransaction } from "react-icons/gr";
 import { IoClose } from "react-icons/io5";
 import { FaClipboardList } from "react-icons/fa";
 import { TbMoneybag, TbReportMoney } from "react-icons/tb";
 import { IoCartOutline } from "react-icons/io5";
 import {
+  FaBox,
   FaHandshake,
   FaMoneyBillTransfer,
   FaPersonDigging,
+  FaScrewdriverWrench,
 } from "react-icons/fa6";
 
 interface Props {
@@ -58,8 +67,8 @@ interface Props {
 const RECEIPT_METHODS: PaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
 const MONEY_METHODS: PaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
 
-/** Tipos do painel de novo registro: transações + pedido da gráfica. */
-type RegisterType = TransactionType | "order";
+/** Tipos do painel de novo registro: transações + pedido + produto. */
+type RegisterType = TransactionType | "order" | "product";
 
 const TYPE_OPTIONS: {
   value: RegisterType;
@@ -71,19 +80,25 @@ const TYPE_OPTIONS: {
     value: "sale",
     label: "Venda",
     icon: <TbMoneybag />,
-    desc: "Venda com produtos",
+    desc: "Produtos, recebe agora",
   },
   {
     value: "credit_sale",
     label: "Fiado",
     icon: <FaHandshake />,
-    desc: "Pagar depois",
+    desc: "Produtos, pagar depois",
+  },
+  {
+    value: "service",
+    label: "Serviço",
+    icon: <FaPersonDigging />,
+    desc: "Serviço, recebe agora",
   },
   {
     value: "credit_service",
     label: "Serviço Fiado",
-    icon: <FaHandshake />,
-    desc: "Pagar depois",
+    icon: <FaScrewdriverWrench />,
+    desc: "Serviço, pagar depois",
   },
   {
     value: "order",
@@ -104,16 +119,16 @@ const TYPE_OPTIONS: {
     desc: "Entrada de capital",
   },
   {
-    value: "service",
-    label: "Serviço",
-    icon: <FaPersonDigging />,
-    desc: "Prestação de serviço",
-  },
-  {
     value: "payment",
     label: "Pagamento",
     icon: <FaMoneyBillTransfer />,
     desc: "Saída de caixa",
+  },
+  {
+    value: "product",
+    label: "Produto",
+    icon: <FaBox />,
+    desc: "Cadastrar produto no estoque",
   },
 ];
 
@@ -126,7 +141,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
 }) => {
   const { transactions, createTransaction, updateTransaction } =
     useTransaction();
-  const { products, fetchProducts } = useProduct();
+  const { products, fetchProducts, createProduct } = useProduct();
   const { customers, createCustomer } = useCustomer();
   const { orders } = useOrders();
   const { settings } = useSettings();
@@ -147,7 +162,6 @@ export const CreateTransactionForm: React.FC<Props> = ({
   const [dueTouched, setDueTouched] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("pix");
   const [items, setItems] = useState<TransactionItem[]>([]);
-  const [quantity, setQuantity] = useState(1);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
     null
   );
@@ -160,6 +174,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
 
   const isEditing = !!transaction;
   const isOrderMode = !isEditing && type === "order";
+  const isProductMode = !isEditing && type === "product";
   const hasProducts = ["sale", "credit_sale", "purchase"].includes(type);
   const needsValue = [
     "aporte",
@@ -193,6 +208,17 @@ export const CreateTransactionForm: React.FC<Props> = ({
     [transactions, orders]
   );
 
+  const recentProductIds = useMemo(
+    () =>
+      rankRecentProductIds(
+        transactions.map((t) => ({
+          productIds: t.items.map((item) => item.productId),
+          dateKey: t.dateCivil,
+        }))
+      ),
+    [transactions]
+  );
+
   const handleCreateCustomer = async (
     name: string,
     phone?: string
@@ -201,6 +227,22 @@ export const CreateTransactionForm: React.FC<Props> = ({
     const id = await createCustomer(customer);
     return new Customer({ ...customer.toDTO(), id });
   };
+
+  const handleCreateProduct = async (
+    input: NewProductInput
+  ): Promise<Product> => {
+    const product = new Product({
+      name: input.name,
+      code: 0,
+      costPriceCents: input.costPriceCents,
+      salePriceCents: input.salePriceCents,
+      supplier: null,
+      stock: input.stock,
+    });
+    const id = await createProduct(product);
+    return new Product({ ...product.toDTO(), id });
+  };
+
   const editingPaidCredit =
     isEditing && transaction!.isCredit && transaction!.paidAmountCents > 0;
   const markupApplies =
@@ -210,7 +252,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
     isEditing && transaction!.markupApplied
       ? transaction!.markupPercentage
       : settings.creditMarkupPercentage;
-  const markupPercentLabel = String(markupPercent).replace(".", ",");
+  const markupPercentLabel = formatPercent(markupPercent, Number.isInteger(markupPercent) ? 0 : 1);
 
   // Trava do dia fechado: vale a data do lançamento e, na edição, a
   // data original também.
@@ -232,9 +274,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
       setDueTouched(true);
       setPaymentMethod(transaction.paymentMethod);
       setValue(
-        transaction.type === "credit_service" || transaction.type === "service"
-          ? moneyCentsToInput(transaction.baseValueCents + transaction.discountCents)
-          : moneyCentsToInput(transaction.baseValueCents + transaction.discountCents)
+        moneyCentsToInput(transaction.baseValueCents + transaction.discountCents)
       );
       setDiscount(
         transaction.discountCents ? moneyCentsToInput(transaction.discountCents) : ""
@@ -320,10 +360,6 @@ export const CreateTransactionForm: React.FC<Props> = ({
   };
 
   const handleProductSelect = (product: Product) => {
-    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
-      setError("A quantidade precisa ser maior que zero.");
-      return;
-    }
     const unitPriceCents = isSaleType
       ? product.salePriceCents
       : product.costPriceCents;
@@ -332,7 +368,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
       setItems((prev) =>
         prev.map((item, idx) =>
           idx === existing
-            ? { ...item, quantity: item.quantity + quantity }
+            ? { ...item, quantity: item.quantity + 1 }
             : item
         )
       );
@@ -341,7 +377,7 @@ export const CreateTransactionForm: React.FC<Props> = ({
         {
           productId: product.id!,
           name: product.name,
-          quantity,
+          quantity: 1,
           unitPriceCents,
           unitCostCents: product.costPriceCents,
         },
@@ -358,7 +394,6 @@ export const CreateTransactionForm: React.FC<Props> = ({
         }));
       }
     }
-    setQuantity(1);
   };
 
   const handleRemoveItem = (idx: number) => {
@@ -544,54 +579,65 @@ export const CreateTransactionForm: React.FC<Props> = ({
     else handleActiveView("dashboard");
   };
 
+  const panelTitle = isEditing
+    ? "Editar transação"
+    : isOrderMode
+      ? "Novo pedido"
+      : isProductMode
+        ? "Novo produto"
+        : "Novo registro";
+  const panelSub = isEditing
+    ? "Atualize os dados abaixo"
+    : isOrderMode
+      ? "Pedido da gráfica — o sinal libera a produção"
+      : isProductMode
+        ? "Cadastrar produto no estoque"
+        : "Escolha o tipo e preencha os dados";
+
+  const saveLabel = loading
+    ? "Processando…"
+    : formLocked
+      ? "Salvar correção"
+      : isEditing
+        ? "Atualizar Transação"
+        : "Criar Transação";
+
   return (
     <div className={styles.container}>
-      {/* Header */}
       <div className={styles.panelHeader}>
-        <div className={styles.panelHeaderLeft}>
-          <div className={styles.headerIcon}>
-            <GrTransaction />
-          </div>
-          <div>
-            <div className={styles.panelTitle}>
-              {isEditing
-                ? "Editar Transação"
-                : isOrderMode
-                  ? "Novo Pedido"
-                  : "Nova Transação"}
-            </div>
-            <div className={styles.panelSub}>
-              {isEditing
-                ? "Atualize os dados abaixo"
-                : isOrderMode
-                  ? "Pedido da gráfica — o sinal libera a produção"
-                  : "Preencha os dados da transação"}
-            </div>
-          </div>
+        <div>
+          <div className={styles.panelTitle}>{panelTitle}</div>
+          <div className={styles.panelSub}>{panelSub}</div>
         </div>
-        <button className={styles.closeBtn} onClick={handleClose}>
-          <IoClose />
+        <button
+          type="button"
+          className={styles.closeBtn}
+          onClick={handleClose}
+          aria-label="Fechar painel"
+        >
+          <IoClose aria-hidden />
         </button>
       </div>
 
-      <div className={styles.form}>
-        {/* Type selector */}
+      <div className={styles.body}>
+        {/* Grade de tipos */}
         {!isEditing && (
           <div className={styles.section}>
             <div className={styles.sectionTitle}>Tipo de registro</div>
-            <div className={styles.typePills}>
+            <div className={styles.typeGrid}>
               {TYPE_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
-                  className={`${styles.typePill} ${
-                    type === opt.value ? styles.typePillActive : ""
+                  className={`${styles.typeCard} ${
+                    type === opt.value ? styles.typeCardActive : ""
                   }`}
+                  aria-pressed={type === opt.value}
                   onClick={() => handleTypeChange(opt.value)}
                 >
-                  <span className={styles.pillIcon}>{opt.icon}</span>
-                  <span className={styles.pillLabel}>{opt.label}</span>
-                  <span className={styles.pillDesc}>{opt.desc}</span>
+                  <span className={styles.typeIcon}>{opt.icon}</span>
+                  <span className={styles.typeLabel}>{opt.label}</span>
+                  <span className={styles.typeDesc}>{opt.desc}</span>
                 </button>
               ))}
             </div>
@@ -607,394 +653,391 @@ export const CreateTransactionForm: React.FC<Props> = ({
               handleActiveView("orders");
             }}
           />
+        ) : isProductMode ? (
+          <CreateProductForm
+            embedded
+            handleActiveView={handleActiveView}
+            onClose={() => setType("sale")}
+            onSaved={() => {
+              if (onClose) onClose();
+              handleActiveView("products");
+            }}
+          />
         ) : (
           <form onSubmit={handleSubmit} className={styles.innerForm}>
-            {/* Customer search (venda, serviço e fiados) */}
+            {/* Cliente (+ vencimento do fiado logo em seguida) */}
             {hasCustomer && (
               <div className={styles.section}>
                 <div className={styles.sectionTitle}>Cliente</div>
-                <div className={styles.formGroup}>
-                  <label className={styles.label}>
-                    {isCreditType ? "Cliente *" : "Cliente (opcional)"}
+                <label className="fm-field-label" htmlFor="transaction-customer">
+                  {isCreditType
+                    ? "Cliente — obrigatório no fiado"
+                    : "Cliente (opcional)"}
+                </label>
+                <CustomerSearchInput
+                  customers={customers}
+                  selectedCustomer={selectedCustomer}
+                  onCustomerSelect={(c) => setSelectedCustomer(c)}
+                  onCreateCustomer={handleCreateCustomer}
+                  recentIds={recentCustomerIds}
+                  placeholder="Buscar por nome ou telefone..."
+                />
+                {isCreditType && (
+                  <div className={styles.fiadoBlock}>
+                    <p className={styles.receiveLater}>
+                      Receber depois — este lançamento entra como fiado
+                      {markupApplies
+                        ? `, com acréscimo de ${markupPercentLabel}`
+                        : ""}
+                      .
+                    </p>
+                    <div>
+                      <label className="fm-field-label" htmlFor="fiado-due-date">
+                        Vencimento do fiado *
+                      </label>
+                      <input
+                        id="fiado-due-date"
+                        type="date"
+                        value={dueDateCivil}
+                        min={dateCivil}
+                        onChange={(e) => {
+                          setDueDateCivil(e.target.value);
+                          setDueTouched(true);
+                        }}
+                        required
+                      />
+                      <p className="fm-hint">
+                        Padrão: fim do mês da venda. Pode ajustar por venda.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Valor (aporte / serviço / pagamento) */}
+            {needsValue && (
+              <div className={styles.section}>
+                <div className={styles.sectionTitle}>Valor</div>
+                <div>
+                  <label className="fm-field-label" htmlFor="transaction-value">
+                    Valor do{" "}
+                    {type === "service"
+                      ? "Serviço"
+                      : type === "aporte"
+                        ? "Aporte"
+                        : type === "credit_service"
+                          ? "Serviço fiado"
+                          : "Pagamento"}{" "}
+                    (R$) *
                   </label>
-                  <CustomerSearchInput
-                    customers={customers}
-                    selectedCustomer={selectedCustomer}
-                    onCustomerSelect={(c) => setSelectedCustomer(c)}
-                    onCreateCustomer={handleCreateCustomer}
-                    recentIds={recentCustomerIds}
-                    placeholder="Buscar por nome ou telefone..."
+                  <input
+                    id="transaction-value"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                    required
                   />
                 </div>
+                {isServiceType && (
+                  <div>
+                    <label className="fm-field-label" htmlFor="transaction-service-cost">
+                      Custo do serviço (R$, opcional)
+                    </label>
+                    <input
+                      id="transaction-service-cost"
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="Ex.: papel, tinta, encadernação"
+                      value={serviceCost}
+                      onChange={(e) => setServiceCost(e.target.value)}
+                    />
+                  </div>
+                )}
               </div>
             )}
 
-        {/* Value (aporte / service / payment) */}
-        {needsValue && (
-          <div className={styles.section}>
-            <div className={styles.formGroup}>
-              <label className={styles.label}>
-                Valor do{" "}
-                {type === "service"
-                  ? "Serviço"
-                  : type === "aporte"
-                  ? "Aporte"
-                  : type === "credit_service"
-                  ? "Serviço fiado"
-                  : "Pagamento"}{" "}
-                (R$) *
-              </label>
-              <input
-                type="text"
-                inputMode="decimal"
-                className={styles.input}
-                placeholder="0,00"
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                required
-              />
-            </div>
-            {isServiceType && (
-              <div className={styles.formGroup}>
-                <label className={styles.label}>
-                  Custo do serviço (R$, opcional)
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  className={styles.input}
-                  placeholder="Ex.: papel, tinta, encadernação"
-                  value={serviceCost}
-                  onChange={(e) => setServiceCost(e.target.value)}
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Products section (também na edição: itens ajustam o estoque) */}
-        {hasProducts && (
-          <div className={styles.section}>
-            <div className={styles.sectionTitle}>Produtos</div>
-            <div className={styles.formRow}>
-              <div className={styles.formGroup} style={{ flex: 3 }}>
-                <label className={styles.label}>Buscar produto</label>
+            {/* Produtos */}
+            {hasProducts && (
+              <div className={styles.section}>
+                <div className={styles.sectionTitle}>Produtos</div>
+                <label className="fm-field-label">Buscar produto</label>
                 <ProductSearchInput
                   products={products}
                   onProductSelect={handleProductSelect}
+                  onCreateProduct={handleCreateProduct}
+                  recentIds={recentProductIds}
                   type={type === "purchase" ? "purchase" : "sale"}
-                  placeholder="Nome ou código do produto..."
+                  placeholder="Nome, código ou fornecedor…"
                 />
-              </div>
-              <div className={styles.formGroup} style={{ flex: 1 }}>
-                <label className={styles.label}>Qtd</label>
-                <input
-                  type="number"
-                  className={styles.input}
-                  min={1}
-                  value={quantity}
-                  onChange={(e) => setQuantity(Number(e.target.value))}
-                />
-              </div>
-            </div>
-            {items.length > 0 && (
-              <TransactionItemsList
-                items={items}
-                products={products}
-                transactionType={type === "purchase" ? "purchase" : "sale"}
-                onUpdateQuantity={(idx, qty) =>
-                  setItems((prev) =>
-                    prev.map((it, i) =>
-                      i === idx ? { ...it, quantity: qty } : it
-                    )
-                  )
-                }
-                onRemoveItem={handleRemoveItem}
-                applyCreditMarkup={type === "credit_sale"}
-                reservedQuantities={originalQuantities}
-              />
-            )}
+                {items.length === 0 ? (
+                  <p className="fm-hint">
+                    Escolha um produto acima — ele entra com 1 unidade e você
+                    ajusta a quantidade na lista. Se não existir, cadastre na
+                    hora com "Novo produto".
+                  </p>
+                ) : (
+                  <TransactionItemsList
+                    items={items}
+                    products={products}
+                    transactionType={type === "purchase" ? "purchase" : "sale"}
+                    onUpdateQuantity={(idx, qty) =>
+                      setItems((prev) =>
+                        prev.map((it, i) =>
+                          i === idx ? { ...it, quantity: qty } : it
+                        )
+                      )
+                    }
+                    onRemoveItem={handleRemoveItem}
+                    applyCreditMarkup={type === "credit_sale"}
+                    reservedQuantities={originalQuantities}
+                  />
+                )}
 
-            {/* Atualização de preços — só para compras */}
-            {type === "purchase" && items.length > 0 && (
-              <div className={styles.priceUpdateSection}>
-                <div className={styles.priceUpdateTitle}>
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6" />
-                  </svg>
-                  Atualizar preços dos produtos
-                </div>
-                <p className={styles.priceUpdateHint}>
-                  Os valores serão salvos no cadastro de cada produto ao
-                  confirmar a compra.
-                </p>
-                {items.map((item) => {
-                  const update = priceUpdates[item.productId];
-                  if (!update) return null;
-                  return (
-                    <div key={item.productId} className={styles.priceUpdateRow}>
-                      <div className={styles.priceUpdateName}>{item.name}</div>
-                      <div className={styles.priceUpdateFields}>
-                        <div className={styles.priceUpdateField}>
-                          <label className={styles.priceUpdateLabel}>
-                            Preço de custo (R$)
-                          </label>
-                          <input
-                            type="text"
-                            className={styles.input}
-                            value={update.costPrice}
-                            onChange={(e) =>
-                              handlePriceChange(
-                                item.productId,
-                                "costPrice",
-                                e.target.value
-                              )
-                            }
-                            placeholder="0,00"
-                          />
-                        </div>
-                        <div className={styles.priceUpdateField}>
-                          <label className={styles.priceUpdateLabel}>
-                            Preço de venda (R$)
-                          </label>
-                          <input
-                            type="text"
-                            className={styles.input}
-                            value={update.salePrice}
-                            onChange={(e) =>
-                              handlePriceChange(
-                                item.productId,
-                                "salePrice",
-                                e.target.value
-                              )
-                            }
-                            placeholder="0,00"
-                          />
-                        </div>
-                      </div>
+                {/* Atualização de preços — só para compras */}
+                {type === "purchase" && items.length > 0 && (
+                  <div className={styles.priceUpdateBlock}>
+                    <div className={styles.priceUpdateTitle}>
+                      Atualizar preços dos produtos
                     </div>
-                  );
-                })}
+                    <p className="fm-hint">
+                      Os valores serão salvos no cadastro de cada produto ao
+                      confirmar a compra.
+                    </p>
+                    {items.map((item) => {
+                      const update = priceUpdates[item.productId];
+                      if (!update) return null;
+                      return (
+                        <div key={item.productId} className={styles.priceUpdateRow}>
+                          <div className={styles.priceUpdateName}>{item.name}</div>
+                          <div className={styles.priceUpdateFields}>
+                            <div>
+                              <label
+                                className="fm-field-label"
+                                htmlFor={`price-cost-${item.productId}`}
+                              >
+                                Preço de custo (R$)
+                              </label>
+                              <input
+                                id={`price-cost-${item.productId}`}
+                                type="text"
+                                inputMode="decimal"
+                                value={update.costPrice}
+                                onChange={(e) =>
+                                  handlePriceChange(
+                                    item.productId,
+                                    "costPrice",
+                                    e.target.value
+                                  )
+                                }
+                                placeholder="0,00"
+                              />
+                            </div>
+                            <div>
+                              <label
+                                className="fm-field-label"
+                                htmlFor={`price-sale-${item.productId}`}
+                              >
+                                Preço de venda (R$)
+                              </label>
+                              <input
+                                id={`price-sale-${item.productId}`}
+                                type="text"
+                                inputMode="decimal"
+                                value={update.salePrice}
+                                onChange={(e) =>
+                                  handlePriceChange(
+                                    item.productId,
+                                    "salePrice",
+                                    e.target.value
+                                  )
+                                }
+                                placeholder="0,00"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
-          </div>
-        )}
 
-        {/* Data e forma de pagamento */}
-        <div className={styles.section}>
-          <div className={styles.sectionTitle}>Data e pagamento</div>
-          <div className={styles.formRow}>
-            <div className={styles.formGroup}>
-              <label className={styles.label} htmlFor="transaction-date">Data do lançamento *</label>
-              <input
-                id="transaction-date"
-                type="date"
-                className={styles.input}
-                value={dateCivil}
-                max={todayCivilDate()}
-                onChange={(e) => {
-                  setDateCivil(e.target.value);
-                  if (!dueTouched && e.target.value) {
-                    setDueDateCivil(endOfMonthCivil(e.target.value));
-                  }
-                }}
-                required
-              />
-            </div>
-            <div className={styles.formGroup}>
-              <label className={styles.label} htmlFor="payment-method">
-                {editingPaidCredit ? "Recebido via" : "Forma de pagamento *"}
-              </label>
-              {isCreditType && !editingPaidCredit ? (
-                <input
-                  type="text"
-                  className={styles.input}
-                  value="Fiado (receber depois)"
-                  disabled
-                  readOnly
-                />
-              ) : (
-                <select
-                  id="payment-method"
-                  className={styles.input}
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                >
-                  {paymentMethod === "nao_informado" && (
-                    <option value="nao_informado">Não informado (registro antigo)</option>
+            {/* Data e pagamento */}
+            <div className={styles.section}>
+              <div className={styles.sectionTitle}>Data e pagamento</div>
+              <div className={styles.formRow}>
+                <div>
+                  <label className="fm-field-label" htmlFor="transaction-date">
+                    Data do lançamento *
+                  </label>
+                  <input
+                    id="transaction-date"
+                    type="date"
+                    value={dateCivil}
+                    max={todayCivilDate()}
+                    onChange={(e) => {
+                      setDateCivil(e.target.value);
+                      if (!dueTouched && e.target.value) {
+                        setDueDateCivil(endOfMonthCivil(e.target.value));
+                      }
+                    }}
+                    required
+                  />
+                </div>
+                <div>
+                  {isCreditType && !editingPaidCredit ? (
+                    <>
+                      <span className="fm-field-label">Forma de pagamento</span>
+                      <p className={styles.receiveLater}>
+                        Fiado — receber depois
+                        {dueDateCivil
+                          ? `, vencendo em ${dueDateCivil.split("-").reverse().join("/")}`
+                          : ""}
+                        .
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <label className="fm-field-label" htmlFor="payment-method">
+                        {editingPaidCredit ? "Recebido via" : "Forma de pagamento *"}
+                      </label>
+                      <select
+                        id="payment-method"
+                        value={paymentMethod}
+                        onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                      >
+                        {paymentMethod === "nao_informado" && (
+                          <option value="nao_informado">Não informado (registro antigo)</option>
+                        )}
+                        {(editingPaidCredit ? RECEIPT_METHODS : MONEY_METHODS).map((method) => (
+                          <option key={method} value={method}>
+                            {PAYMENT_METHOD_LABELS[method]}
+                          </option>
+                        ))}
+                      </select>
+                    </>
                   )}
-                  {(editingPaidCredit ? RECEIPT_METHODS : MONEY_METHODS).map((method) => (
-                    <option key={method} value={method}>
-                      {PAYMENT_METHOD_LABELS[method]}
-                    </option>
-                  ))}
-                </select>
+                </div>
+              </div>
+              {editingPaidCredit && (
+                <p className="fm-hint">
+                  {transaction!.isPaid
+                    ? "Este fiado já foi recebido; editar não reabre o recebimento."
+                    : `Este fiado já recebeu ${formatCurrency(transaction!.paidAmountCents)}; editar mantém o valor recebido e o saldo se ajusta.`}
+                </p>
+              )}
+              {formLocked && (
+                <CorrectionReasonField
+                  lockedDateCivil={lockedDates.sort()[0]}
+                  closingDateCivil={locking?.dateCivil}
+                  value={correctionReasonInput}
+                  onChange={setCorrectionReasonInput}
+                  id="transaction-correction-reason"
+                />
               )}
             </div>
-          </div>
-          {isCreditType && (
-            <div className={styles.formGroup}>
-              <label className={styles.label} htmlFor="fiado-due-date">
-                Vencimento do fiado *
-              </label>
-              <input
-                id="fiado-due-date"
-                type="date"
-                className={styles.input}
-                value={dueDateCivil}
-                min={dateCivil}
-                onChange={(e) => {
-                  setDueDateCivil(e.target.value);
-                  setDueTouched(true);
-                }}
-                required
-              />
-              <p className={styles.priceUpdateHint}>
-                Padrão: fim do mês da venda. Pode ajustar por venda.
-              </p>
-            </div>
-          )}
-          {editingPaidCredit && (
-            <p className={styles.priceUpdateHint}>
-              {transaction!.isPaid
-                ? "Este fiado já foi recebido; editar não reabre o recebimento."
-                : `Este fiado já recebeu ${formatCurrency(transaction!.paidAmountCents)}; editar mantém o valor recebido e o saldo se ajusta.`}
-            </p>
-          )}
-          {formLocked && (
-            <CorrectionReasonField
-              lockedDateCivil={lockedDates.sort()[0]}
-              closingDateCivil={locking?.dateCivil}
-              value={correctionReasonInput}
-              onChange={setCorrectionReasonInput}
-              id="transaction-correction-reason"
-            />
-          )}
-        </div>
 
-        {/* Discount + description */}
-        <div className={styles.section}>
-          {["sale", "credit_sale", "purchase", "service", "credit_service"].includes(type) && (
-            <div className={styles.formGroup}>
-              <label className={styles.label}>Desconto (R$)</label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="0,00"
-                value={discount}
-                onChange={(e) => setDiscount(e.target.value)}
-              />
-            </div>
-          )}
-          <div className={styles.formGroup}>
-            <label className={styles.label}>Descrição (opcional)</label>
-            <textarea
-              className={styles.textarea}
-              placeholder="Anotações sobre a transação..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              rows={2}
-            />
-          </div>
-        </div>
-
-        {/* Summary */}
-        {(hasProducts ? items.length > 0 : parsedValueCents > 0) && (
-          <div className={styles.summary}>
-            {hasProducts && (
-              <div className={styles.summaryRow}>
-                <span className={styles.summaryLabel}>Subtotal</span>
-                <span className={styles.summaryValue}>
-                  {formatCurrency(subtotalCents)}
-                </span>
+            {/* Desconto e descrição */}
+            <div className={styles.section}>
+              <div className={styles.sectionTitle}>Detalhes</div>
+              {["sale", "credit_sale", "purchase", "service", "credit_service"].includes(type) && (
+                <div>
+                  <label className="fm-field-label" htmlFor="transaction-discount">
+                    Desconto (R$)
+                  </label>
+                  <input
+                    id="transaction-discount"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    value={discount}
+                    onChange={(e) => setDiscount(e.target.value)}
+                  />
+                </div>
+              )}
+              <div>
+                <label className="fm-field-label" htmlFor="transaction-description">
+                  Descrição (opcional)
+                </label>
+                <textarea
+                  id="transaction-description"
+                  placeholder="Anotações sobre a transação..."
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  rows={2}
+                />
               </div>
-            )}
-            {parsedDiscountCents > 0 && (
-              <div className={styles.summaryRow}>
-                <span className={styles.summaryLabel}>Desconto</span>
-                <span className={`${styles.summaryValue} ${styles.discount}`}>
-                  − {formatCurrency(parsedDiscountCents)}
-                </span>
-              </div>
-            )}
-            {creditMarkupCents > 0 && (
-              <div className={styles.summaryRow}>
-                <span className={styles.summaryLabel}>
-                  Acréscimo fiado ({markupPercentLabel}%)
-                </span>
-                <span className={styles.summaryValue}>
-                  + {formatCurrency(creditMarkupCents)}
-                </span>
-              </div>
-            )}
-            <div className={`${styles.summaryRow} ${styles.summaryTotal}`}>
-              <span className={styles.summaryLabel}>Total</span>
-              <span className={styles.summaryValueTotal}>
-                {formatCurrency(totalValueCents)}
-              </span>
             </div>
-          </div>
-        )}
 
-        {/* Fiado notice */}
-        {isCreditType && (
-          <div className={styles.notice}>
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              style={{ flexShrink: 0, marginTop: 1 }}
-            >
-              <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-              <line x1="12" y1="9" x2="12" y2="13" />
-              <line x1="12" y1="17" x2="12.01" y2="17" />
-            </svg>
-            {type === "credit_sale" ? "Venda" : "Serviço"} registrado como{" "}
-            <strong>fiado</strong> — recebimento pendente, vencendo em{" "}
-            {dueDateCivil.split("-").reverse().join("/")}.
-          </div>
-        )}
-
-        {/* Error */}
-        {error && <div className={styles.error}>{error}</div>}
-
-        {/* Actions */}
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.btnCancel}
-            onClick={handleClose}
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            className={styles.btnSubmit}
-            disabled={
-              loading ||
-              (hasProducts && items.length === 0) ||
-              (needsValue && !parsedValueCents)
-            }
-          >
-            {loading
-              ? "Processando…"
-              : formLocked
-              ? "Salvar correção"
-              : isEditing
-              ? "Atualizar Transação"
-              : "Criar Transação"}
-          </button>
-        </div>
+            {/* Rodapé fixo: total ao vivo + Salvar */}
+            <div className={styles.footer}>
+              {error && (
+                <p className="fm-feedback fm-feedback-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <div className={styles.summary}>
+                {hasProducts && items.length > 0 && (
+                  <div className="fm-kv">
+                    <span className="fm-kv-label">Subtotal</span>
+                    <span className="fm-kv-value">
+                      {formatCurrency(subtotalCents)}
+                    </span>
+                  </div>
+                )}
+                {parsedDiscountCents > 0 && (
+                  <div className="fm-kv">
+                    <span className="fm-kv-label">Desconto</span>
+                    <span className="fm-kv-value">
+                      − {formatCurrency(parsedDiscountCents)}
+                    </span>
+                  </div>
+                )}
+                {creditMarkupCents > 0 && (
+                  <div className="fm-kv">
+                    <span className="fm-kv-label">
+                      Acréscimo fiado ({markupPercentLabel})
+                    </span>
+                    <span className="fm-kv-value">
+                      + {formatCurrency(creditMarkupCents)}
+                    </span>
+                  </div>
+                )}
+                <div className={`fm-kv ${styles.summaryTotal}`}>
+                  <span className="fm-kv-label">
+                    <strong>Total</strong>
+                  </span>
+                  <span className={styles.summaryTotalValue}>
+                    {formatCurrency(totalValueCents)}
+                  </span>
+                </div>
+              </div>
+              <div className={styles.footerActions}>
+                <button
+                  type="button"
+                  className="fm-btn fm-btn-ghost"
+                  onClick={handleClose}
+                  disabled={loading}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="fm-btn fm-btn-primary"
+                  disabled={
+                    loading ||
+                    (hasProducts && items.length === 0) ||
+                    (needsValue && !parsedValueCents)
+                  }
+                >
+                  {saveLabel}
+                </button>
+              </div>
+            </div>
           </form>
         )}
       </div>

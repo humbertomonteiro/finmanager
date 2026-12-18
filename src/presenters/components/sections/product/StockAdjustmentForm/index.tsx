@@ -1,11 +1,17 @@
 // src/presenters/components/sections/product/StockAdjustmentForm/index.tsx
+// Ajuste de estoque: steppers grandes, agrupamento por situação, salvar
+// visível só quando há mudança.
 import React, { useState, useMemo } from "react";
+import { FaMinus, FaPlus, FaCheck } from "react-icons/fa6";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useProduct } from "../../../../contexts/ProductContext";
 import { useClosing } from "../../../../contexts/ClosingContext";
 import { CorrectionReasonField } from "../../closing/CorrectionReason";
 import { todayCivilDate } from "../../../../../domain/civilDate";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { formatCount } from "../../../../../utils/formatNumber";
+import { searchProducts } from "../../../../../domain/services/productSearch";
+import { EmptyState } from "../../../shared/EmptyState";
 import styles from "./stockAdjustmentForm.module.css";
 
 interface Props {
@@ -25,20 +31,36 @@ export const StockAdjustmentForm: React.FC<Props> = () => {
   const today = todayCivilDate();
   const todayLocked = isLocked(today);
 
-  const filtered = useMemo(() => {
-    const q = search.toLowerCase();
-    return [...products]
-      .filter(
-        (p) =>
-          !q || p.name.toLowerCase().includes(q) || String(p.code).includes(q)
-      )
-      .sort((a, b) => (a.stock ?? 0) - (b.stock ?? 0));
-  }, [products, search]);
+  const filtered = useMemo(
+    () =>
+      searchProducts(products, search).sort(
+        (a, b) => (a.stock ?? 0) - (b.stock ?? 0)
+      ),
+    [products, search]
+  );
+
+  const groups = useMemo(() => {
+    const semEstoque = filtered.filter((p) => (p.stock ?? 0) === 0);
+    const baixo = filtered.filter((p) => {
+      const s = p.stock ?? 0;
+      return s >= 1 && s <= 5;
+    });
+    const emEstoque = filtered.filter((p) => (p.stock ?? 0) > 5);
+    return [
+      { key: "sem", title: "Sem estoque", items: semEstoque },
+      { key: "baixo", title: "Baixo (1 a 5)", items: baixo },
+      { key: "em", title: "Em estoque", items: emEstoque },
+    ].filter((g) => g.items.length > 0);
+  }, [filtered]);
+
+  const setValue = (id: string, value: number) => {
+    setAdjustments((prev) => ({ ...prev, [id]: String(Math.max(0, value)) }));
+  };
 
   const handleSave = async (id: string) => {
     const newStock = parseInt(adjustments[id] ?? "");
     if (isNaN(newStock) || newStock < 0) {
-      setError("Estoque deve ser um número inteiro ≥ 0.");
+      setError("Estoque deve ser um número inteiro maior ou igual a 0.");
       return;
     }
     if (todayLocked && correctionReason.trim().length < 3) {
@@ -50,9 +72,8 @@ export const StockAdjustmentForm: React.FC<Props> = () => {
     setSaving(id);
     setError(null);
     try {
-      // O ajuste grava o registro do ajuste junto do estoque (antes a
-      // tela alterava o produto direto, sem registro). Em dia fechado,
-      // entra como correção com motivo.
+      // O ajuste grava o registro do ajuste junto do estoque. Em dia
+      // fechado, entra como correção com motivo.
       await adjustStock(
         { productId: id, newStock },
         todayLocked ? { reason: correctionReason.trim() } : undefined
@@ -60,6 +81,11 @@ export const StockAdjustmentForm: React.FC<Props> = () => {
       if (todayLocked) await fetchClosings();
       setSaved((prev) => ({ ...prev, [id]: true }));
       setTimeout(() => setSaved((prev) => ({ ...prev, [id]: false })), 2000);
+      setAdjustments((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     } catch (err) {
       setError(`Erro: ${errorMessage(err)}`);
     } finally {
@@ -67,50 +93,14 @@ export const StockAdjustmentForm: React.FC<Props> = () => {
     }
   };
 
-  const stockStatus = (s: number) => (s === 0 ? "out" : s <= 10 ? "low" : "ok");
-
   return (
     <div className={styles.container}>
-      {/* Header */}
-      <div className={styles.pageHeader}>
-        <div className={styles.headerLeft}>
-          <div className={styles.headerIcon}>
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <rect x="2" y="3" width="6" height="4" />
-              <rect x="2" y="10" width="6" height="4" />
-              <rect x="2" y="17" width="6" height="4" />
-              <line x1="10" y1="5" x2="22" y2="5" />
-              <line x1="10" y1="12" x2="22" y2="12" />
-              <line x1="10" y1="19" x2="22" y2="19" />
-            </svg>
-          </div>
-          <div>
-            <div className={styles.pageTitle}>Ajuste de Estoque</div>
-            <div className={styles.pageSub}>{products.length} produtos</div>
-          </div>
-        </div>
-      </div>
+      <p className={styles.pageSub}>
+        {formatCount(products.length)} produtos. Ajuste a quantidade e salve.
+      </p>
 
       {error && (
-        <p
-          style={{
-            fontSize: 14,
-            color: "var(--red)",
-            background: "var(--red-subtle)",
-            border: "1px solid var(--red-border)",
-            borderRadius: "var(--r-md)",
-            padding: "10px 12px",
-            margin: 0,
-          }}
-          role="alert"
-        >
+        <p className="fm-feedback fm-feedback-error" role="alert">
           {error}
         </p>
       )}
@@ -125,109 +115,134 @@ export const StockAdjustmentForm: React.FC<Props> = () => {
         />
       )}
 
-      {/* Search */}
-      <div className={styles.searchBar}>
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          style={{ color: "var(--text-3)", flexShrink: 0 }}
-        >
-          <circle cx="11" cy="11" r="8" />
-          <path d="m21 21-4.35-4.35" />
-        </svg>
+      <div className="fm-search">
         <input
-          type="text"
-          placeholder="Buscar produto por nome ou código..."
+          type="search"
+          placeholder="Buscar produto por nome, código ou fornecedor"
+          aria-label="Buscar produto para ajustar estoque"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
 
-      {/* List */}
-      <div className={styles.list}>
-        {filtered.length === 0 ? (
-          <div className={styles.empty}>Nenhum produto encontrado</div>
-        ) : (
-          filtered.map((p) => {
-            const current = p.stock ?? 0;
-            const adjusted = adjustments[p.id!];
-            // const val = adjusted !== undefined ? parseInt(adjusted) : current;
-            const diff =
-              adjusted !== undefined ? (parseInt(adjusted) || 0) - current : 0;
-            const status = stockStatus(current);
-
-            return (
-              <div key={p.id} className={styles.row}>
-                {/* Left info */}
-                <div className={styles.prodInfo}>
-                  <div className={styles.prodName}>{p.name}</div>
-                  <div className={styles.prodMeta}>
-                    <span className={styles.prodCode}>#{p.code}</span>
-                    <span className={styles.separator}>·</span>
-                    <span
-                      className={`${styles.stockStatus} ${
-                        styles["status_" + status]
-                      }`}
-                    >
-                      Atual: {current}
-                    </span>
-                    {p.supplier && p.supplier !== "Desconhecido" && (
-                      <>
-                        <span className={styles.separator}>·</span>
-                        <span className={styles.supplier}>{p.supplier}</span>
-                      </>
-                    )}
+      {filtered.length === 0 ? (
+        <EmptyState
+          variant="no-results"
+          title="Nenhum produto encontrado"
+          text={
+            search.trim()
+              ? `Nada com "${search.trim()}". Confira a busca ou limpe para ver todos.`
+              : "Ainda não há produtos cadastrados."
+          }
+          actionLabel={search.trim() ? "Limpar busca" : undefined}
+          onAction={search.trim() ? () => setSearch("") : undefined}
+        />
+      ) : (
+        groups.map((group) => (
+          <section key={group.key} aria-label={group.title}>
+            <h2 className="fm-section-title">
+              {group.title} · {formatCount(group.items.length)}
+            </h2>
+            <div className="fm-list">
+              {group.items.map((p) => {
+                const current = p.stock ?? 0;
+                const adjusted = adjustments[p.id!];
+                const value =
+                  adjusted !== undefined
+                    ? Math.max(0, parseInt(adjusted) || 0)
+                    : current;
+                const diff = value - current;
+                const changed = adjusted !== undefined && diff !== 0;
+                return (
+                  <div key={p.id} className="fm-list-item">
+                    <div className={styles.row}>
+                      <div className={styles.prodInfo}>
+                        <div className={styles.prodName}>{p.name}</div>
+                        <div className={styles.prodMeta}>
+                          <span className={styles.stockNow}>
+                            Estoque atual: {formatCount(current)} un.
+                          </span>
+                          <span>
+                            Código {p.code} · venda{" "}
+                            {formatCurrency(p.salePriceCents)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className={styles.adjControl}>
+                        {changed && (
+                          <span
+                            className={`${styles.diff} ${
+                              diff > 0 ? styles.diffPos : styles.diffNeg
+                            }`}
+                          >
+                            {diff > 0 ? "+" : "−"}
+                            {formatCount(Math.abs(diff))}
+                          </span>
+                        )}
+                        <div className="fm-stepper">
+                          <button
+                            type="button"
+                            className="fm-stepper-btn"
+                            aria-label={`Diminuir estoque de ${p.name}`}
+                            onClick={() => setValue(p.id!, value - 1)}
+                            disabled={value <= 0}
+                          >
+                            <FaMinus aria-hidden />
+                          </button>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            className="fm-stepper-input"
+                            aria-label={`Nova quantidade de ${p.name}`}
+                            value={adjusted ?? current}
+                            min={0}
+                            onChange={(e) =>
+                              setAdjustments((prev) => ({
+                                ...prev,
+                                [p.id!]: e.target.value,
+                              }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="fm-stepper-btn"
+                            aria-label={`Aumentar estoque de ${p.name}`}
+                            onClick={() => setValue(p.id!, value + 1)}
+                          >
+                            <FaPlus aria-hidden />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className={
+                            saved[p.id!]
+                              ? "fm-btn fm-btn-green fm-btn-sm"
+                              : "fm-btn fm-btn-primary fm-btn-sm"
+                          }
+                          onClick={() => handleSave(p.id!)}
+                          disabled={saving === p.id || !changed}
+                        >
+                          {saving === p.id ? (
+                            "Salvando…"
+                          ) : saved[p.id!] ? (
+                            <>
+                              <FaCheck aria-hidden /> Salvo
+                            </>
+                          ) : changed ? (
+                            "Salvar"
+                          ) : (
+                            "Sem alteração"
+                          )}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-
-                {/* Price */}
-                <div className={styles.prodPrice}>
-                  {formatCurrency(p.salePriceCents)}
-                </div>
-
-                {/* Adjust control */}
-                <div className={styles.adjControl}>
-                  {diff !== 0 && (
-                    <span
-                      className={`${styles.diff} ${
-                        diff > 0 ? styles.diffPos : styles.diffNeg
-                      }`}
-                    >
-                      {diff > 0 ? "+" : ""}
-                      {diff}
-                    </span>
-                  )}
-                  <input
-                    type="number"
-                    className={styles.adjInput}
-                    value={adjusted ?? current}
-                    min={0}
-                    onChange={(e) =>
-                      setAdjustments((prev) => ({
-                        ...prev,
-                        [p.id!]: e.target.value,
-                      }))
-                    }
-                  />
-                  <button
-                    className={`${styles.saveBtn} ${
-                      saved[p.id!] ? styles.saveBtnSaved : ""
-                    }`}
-                    onClick={() => handleSave(p.id!)}
-                    disabled={saving === p.id || adjusted === undefined}
-                  >
-                    {saving === p.id ? "…" : saved[p.id!] ? "✓" : "Salvar"}
-                  </button>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
+                );
+              })}
+            </div>
+          </section>
+        ))
+      )}
     </div>
   );
 };

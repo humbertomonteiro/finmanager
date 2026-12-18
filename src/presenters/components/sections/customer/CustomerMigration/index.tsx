@@ -1,10 +1,14 @@
 import React, { useState, useMemo } from "react";
+import { FaCheck, FaHourglassHalf } from "react-icons/fa6";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { Customer } from "../../../../../domain/entities/Customer";
 import { Transaction } from "../../../../../domain/entities/Transaction";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { formatCount } from "../../../../../utils/formatNumber";
+import { formatCivilDate } from "../../../../../domain/civilDate";
+import { EmptyState } from "../../../shared/EmptyState";
 import styles from "./customerMigration.module.css";
 
 interface GroupAction {
@@ -93,32 +97,30 @@ export const CustomerMigration: React.FC = () => {
 
   if (totalOrphans === 0) {
     return (
-      <div className={styles.allDone}>
-        <div className={styles.allDoneIcon}>✅</div>
-        <div className={styles.allDoneTitle}>Tudo migrado!</div>
-        <div className={styles.allDoneSub}>
-          Todas as transações fiado já estão vinculadas a um cliente.
-        </div>
-      </div>
+      <EmptyState
+        variant="done"
+        title="Tudo migrado"
+        text="Todas as transações fiado já estão vinculadas a um cliente."
+      />
     );
   }
 
   return (
     <div className={styles.container}>
-      <div className={styles.header}>
-        <div className={styles.headerTitle}>Migração de Clientes Fiado</div>
-        <div className={styles.headerSub}>
-          {totalOrphans} transação(ões) sem cliente vinculado, agrupadas por nome.
-          Crie um cliente ou vincule a um existente para cada grupo.
-        </div>
-        {doneCount > 0 && (
-          <div className={styles.progressBadge}>
-            {doneCount}/{groups.length} grupos migrados
-          </div>
-        )}
-      </div>
+      <p className={styles.pageSub}>
+        {formatCount(totalOrphans)}{" "}
+        {totalOrphans === 1 ? "transação" : "transações"} sem cliente
+        vinculado, agrupadas por nome. Crie um cliente ou vincule a um
+        existente para cada grupo.
+      </p>
+      {doneCount > 0 && (
+        <span className="fm-pill fm-pill-green">
+          {formatCount(doneCount)} de {formatCount(groups.length)} grupos
+          migrados
+        </span>
+      )}
 
-      <div className={styles.groupList}>
+      <div className="fm-list">
         {groups.map((group) => {
           const action = actions[group.key];
           const isDone = action?.status === "done";
@@ -127,57 +129,50 @@ export const CustomerMigration: React.FC = () => {
           const pendingCount = group.txs.filter((t) => !t.isPaid).length;
 
           return (
-            <div key={group.key} className={`${styles.group} ${isDone ? styles.groupDone : ""}`}>
-              <div className={styles.groupHeader}>
-                <div className={styles.groupAvatar}>
-                  {group.displayName.slice(0, 2).toUpperCase()}
-                </div>
-                <div className={styles.groupInfo}>
-                  <div className={styles.groupName}>{group.displayName}</div>
-                  <div className={styles.groupMeta}>
-                    {group.txs.length} fiado{group.txs.length > 1 ? "s" : ""}
-                    {" · "}
-                    {pendingCount > 0 ? (
-                      <span className={styles.metaPending}>{pendingCount} pendente{pendingCount > 1 ? "s" : ""}</span>
-                    ) : (
-                      <span className={styles.metaPaid}>todos pagos</span>
-                    )}
-                    {" · "}
-                    <span className={styles.metaTotal}>{formatCurrency(totalValue)}</span>
-                  </div>
-                </div>
+            <div key={group.key} className="fm-list-item">
+              <div className={styles.groupHead}>
+                <span className="fm-row-main">
+                  <span className="fm-row-title">{group.displayName}</span>
+                  <span className="fm-row-meta">
+                    {formatCount(group.txs.length)}{" "}
+                    {group.txs.length === 1 ? "fiado" : "fiados"} ·{" "}
+                    {pendingCount > 0
+                      ? `${formatCount(pendingCount)} ${pendingCount === 1 ? "pendente" : "pendentes"}`
+                      : "todos pagos"}
+                  </span>
+                </span>
+                <span className="fm-row-value">{formatCurrency(totalValue)}</span>
               </div>
 
               {isDone ? (
-                <div className={styles.doneMsg}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                  {action?.message}
-                </div>
+                <p className={styles.doneMsg}>
+                  <FaCheck aria-hidden /> {action?.message}
+                </p>
               ) : (
                 <div className={styles.groupActions}>
-                  {/* Create new customer */}
-                  <button
-                    className={styles.btnCreate}
-                    onClick={() => handleCreateAndAssign(group)}
-                    disabled={isLoading}
-                  >
-                    {isLoading ? "Processando…" : `✦ Criar cliente "${group.displayName}"`}
-                  </button>
-
-                  {/* Link to existing */}
+                  <div className="fm-actions">
+                    <button
+                      type="button"
+                      className="fm-btn fm-btn-primary"
+                      onClick={() => handleCreateAndAssign(group)}
+                      disabled={isLoading}
+                    >
+                      {isLoading
+                        ? "Processando…"
+                        : `Criar cliente "${group.displayName}"`}
+                    </button>
+                  </div>
                   {customers.length > 0 && (
                     <div className={styles.linkRow}>
                       <select
-                        className={styles.select}
+                        aria-label={`Vincular ${group.displayName} a um cliente existente`}
                         value={linkTarget[group.key] || ""}
                         onChange={(e) =>
                           setLinkTarget((prev) => ({ ...prev, [group.key]: e.target.value }))
                         }
                         disabled={isLoading}
                       >
-                        <option value="">Vincular a cliente existente...</option>
+                        <option value="">Vincular a cliente existente…</option>
                         {customers.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name}
@@ -185,7 +180,8 @@ export const CustomerMigration: React.FC = () => {
                         ))}
                       </select>
                       <button
-                        className={styles.btnLink}
+                        type="button"
+                        className="fm-btn fm-btn-secondary"
                         onClick={() => handleLinkExisting(group)}
                         disabled={!linkTarget[group.key] || isLoading}
                       >
@@ -193,28 +189,31 @@ export const CustomerMigration: React.FC = () => {
                       </button>
                     </div>
                   )}
-
                   {action?.status === "error" && (
-                    <div className={styles.errorMsg}>{action.message}</div>
+                    <p className="fm-feedback fm-feedback-error" role="alert">
+                      {action.message}
+                    </p>
                   )}
                 </div>
               )}
 
-              {/* Preview transactions */}
               <details className={styles.txPreview}>
                 <summary className={styles.txPreviewSummary}>
-                  Ver transações ({group.txs.length})
+                  Ver transações ({formatCount(group.txs.length)})
                 </summary>
                 <div className={styles.txPreviewList}>
                   {group.txs.map((t) => (
                     <div key={t.id} className={styles.txPreviewItem}>
-                      <span className={t.isPaid ? styles.paidDot : styles.pendingDot}>
-                        {t.isPaid ? "✓" : "⏳"}
+                      <span className={t.isPaid ? styles.paidStatus : styles.pendingStatus}>
+                        {t.isPaid ? <FaCheck aria-hidden /> : <FaHourglassHalf aria-hidden />}
+                        {t.isPaid ? "Pago" : "Pendente"}
                       </span>
                       <span className={styles.txPreviewDate}>
-                        {t.date ? new Date(t.date).toLocaleDateString("pt-BR") : "—"}
+                        {formatCivilDate(t.dateCivil)}
                       </span>
-                      <span className={styles.txPreviewValue}>{formatCurrency(t.valueCents)}</span>
+                      <span className={styles.txPreviewValue}>
+                        {formatCurrency(t.valueCents)}
+                      </span>
                     </div>
                   ))}
                 </div>

@@ -1,15 +1,16 @@
 import React, { useState } from "react";
 import { useAuth } from "../../contexts/AuthContext";
 import styles from "./auth.module.css";
+import { FaEye, FaEyeSlash } from "react-icons/fa6";
 
-type Mode = "login" | "signup" | "reset";
+type Mode = "login" | "reset";
 
 const AuthPage: React.FC = () => {
-  const { signIn, signUp, resetPassword } = useAuth();
+  const { signIn, resetPassword } = useAuth();
   const [mode, setMode] = useState<Mode>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -33,17 +34,11 @@ const AuthPage: React.FC = () => {
       setError("A senha precisa ter pelo menos 6 caracteres.");
       return;
     }
-    if (mode === "signup" && password !== confirmPassword) {
-      setError("As senhas não conferem. Digite a mesma senha nos dois campos.");
-      return;
-    }
 
     setBusy(true);
     try {
       if (mode === "login") {
         await signIn(email, password);
-      } else if (mode === "signup") {
-        await signUp(email, password);
       } else {
         await resetPassword(email);
         setNotice(
@@ -74,27 +69,6 @@ const AuthPage: React.FC = () => {
           </div>
         </div>
 
-        <div className={styles.tabs} role="tablist" aria-label="Acesso">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "login"}
-            className={`${styles.tab} ${mode === "login" ? styles.tabActive : ""}`}
-            onClick={() => switchMode("login")}
-          >
-            Entrar
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "signup"}
-            className={`${styles.tab} ${mode === "signup" ? styles.tabActive : ""}`}
-            onClick={() => switchMode("signup")}
-          >
-            Criar conta
-          </button>
-        </div>
-
         <form className={styles.form} onSubmit={handleSubmit} noValidate>
           <div className={styles.field}>
             <label className={styles.label} htmlFor="auth-email">E-mail</label>
@@ -113,32 +87,27 @@ const AuthPage: React.FC = () => {
           {mode !== "reset" && (
             <div className={styles.field}>
               <label className={styles.label} htmlFor="auth-password">Senha</label>
-              <input
-                id="auth-password"
-                className={styles.input}
-                type="password"
-                autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Sua senha"
-                required
-              />
-            </div>
-          )}
-
-          {mode === "signup" && (
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="auth-confirm">Confirmar senha</label>
-              <input
-                id="auth-confirm"
-                className={styles.input}
-                type="password"
-                autoComplete="new-password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Repita a senha"
-                required
-              />
+              <div className={styles.passwordBox}>
+                <input
+                  id="auth-password"
+                  className={styles.input}
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Sua senha"
+                  required
+                />
+                <button
+                  type="button"
+                  className={styles.togglePassword}
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                  aria-pressed={showPassword}
+                >
+                  {showPassword ? <FaEyeSlash /> : <FaEye />}
+                </button>
+              </div>
             </div>
           )}
 
@@ -154,9 +123,7 @@ const AuthPage: React.FC = () => {
               ? "Aguarde…"
               : mode === "login"
                 ? "Entrar"
-                : mode === "signup"
-                  ? "Criar conta e entrar"
-                  : "Enviar link de recuperação"}
+                : "Enviar link de recuperação"}
           </button>
         </form>
 
@@ -169,13 +136,6 @@ const AuthPage: React.FC = () => {
           <button type="button" className={styles.linkBtn} onClick={() => switchMode("login")}>
             Voltar para o login
           </button>
-        )}
-        {mode === "signup" && (
-          <p className={styles.hint}>
-            Crie a conta da loja uma única vez. Depois de criar, o ideal é
-            desativar novos cadastros no console do Firebase (Authentication →
-            Settings), para ninguém mais se cadastrar.
-          </p>
         )}
       </section>
     </main>

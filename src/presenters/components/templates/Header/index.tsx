@@ -3,8 +3,7 @@ import React from "react";
 import styles from "./header.module.css";
 import { RxHamburgerMenu } from "react-icons/rx";
 import { ActiveViewProps, type EditingData } from "../../../pages/Dashboard";
-import { GrTransaction } from "react-icons/gr";
-import { FaBox } from "react-icons/fa6";
+import { FaPlus } from "react-icons/fa6";
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -13,14 +12,18 @@ interface HeaderProps {
 }
 
 const VIEW_TITLES: Record<string, string> = {
-  dashboard: "Dashboard",
+  dashboard: "Início",
   transactions: "Transações",
   products: "Produtos",
-  "adjust-stock": "Estoque",
-  "credit-sales": "Vendas Fiado",
+  "adjust-stock": "Ajuste de Estoque",
+  "credit-sales": "Fiados",
+  "credit-customers": "Clientes",
+  orders: "Pedidos da Gráfica",
+  "cash-closing": "Fechamento de Caixa",
+  "customer-migration": "Migrar Fiados",
   "system-settings": "Configurações",
-  "new-transaction": "Nova Transação",
-  "new-product": "Novo Produto",
+  "new-transaction": "Novo registro",
+  "new-product": "Novo produto",
 };
 
 const Header: React.FC<HeaderProps> = ({
@@ -30,7 +33,6 @@ const Header: React.FC<HeaderProps> = ({
 }) => {
   return (
     <header className={styles.header}>
-      {/* Left */}
       <div className={styles.left}>
         <button
           className={styles.menuBtn}
@@ -44,23 +46,13 @@ const Header: React.FC<HeaderProps> = ({
         </span>
       </div>
 
-      {/* Right */}
       <div className={styles.right}>
         <button
-          className={styles.quickBtn}
+          className={styles.primaryBtn}
           onClick={() => handleActiveView("new-transaction")}
-          title="Nova Transação"
         >
-          <GrTransaction />
-          <span className={styles.quickLabel}>Nova Transação</span>
-        </button>
-        <button
-          className={styles.quickBtn}
-          onClick={() => handleActiveView("new-product")}
-          title="Novo Produto"
-        >
-          <FaBox />
-          <span className={styles.quickLabel}>Produto</span>
+          <FaPlus aria-hidden="true" />
+          <span>Novo registro</span>
         </button>
       </div>
     </header>

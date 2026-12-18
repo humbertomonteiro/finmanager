@@ -16,11 +16,14 @@ export const CorrectionReasonField: React.FC<{
 }> = ({ lockedDateCivil, closingDateCivil, value, onChange, id }) => {
   const fieldId = id ?? "correction-reason";
   return (
-    <div className={styles.correctionField}>
-      <div className={styles.correctionFieldTitle}>
+    <div
+      className="fm-feedback fm-feedback-warn"
+      style={{ display: "flex", flexDirection: "column", gap: 10, padding: 16 }}
+    >
+      <div style={{ fontSize: 16, fontWeight: 700 }}>
         Dia fechado — correção com motivo
       </div>
-      <p className={styles.hint}>
+      <p style={{ fontSize: 14, lineHeight: 1.55 }}>
         O dia {formatCivilDate(lockedDateCivil)} já foi fechado
         {closingDateCivil
           ? ` (fechamento de ${formatCivilDate(closingDateCivil)})`
@@ -28,13 +31,12 @@ export const CorrectionReasonField: React.FC<{
         . Para corrigir, escreva o motivo: ele fica registrado no fechamento
         e os totais são recalculados.
       </p>
-      <div className={styles.field}>
-        <label className={styles.label} htmlFor={fieldId}>
+      <div>
+        <label className="fm-field-label" htmlFor={fieldId}>
           Motivo da correção *
         </label>
         <textarea
           id={fieldId}
-          className={styles.textarea}
           placeholder="Ex.: venda lançada com valor errado"
           value={value}
           onChange={(e) => onChange(e.target.value)}
@@ -92,16 +94,15 @@ export const CorrectionReasonModal: React.FC<{
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div className={styles.modal}>
+      <div className={`${styles.modal} sheetUp`}>
         <h2 className={styles.modalTitle}>{request.title}</h2>
-        <p className={styles.modalText}>{request.description}</p>
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="correction-modal-reason">
+        <p className={styles.modalDescription}>{request.description}</p>
+        <div>
+          <label className="fm-field-label" htmlFor="correction-modal-reason">
             Motivo da correção *
           </label>
           <textarea
             id="correction-modal-reason"
-            className={styles.textarea}
             placeholder="Ex.: esqueci de lançar a venda da manhã"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
@@ -109,11 +110,11 @@ export const CorrectionReasonModal: React.FC<{
             autoFocus
           />
         </div>
-        {error && <p className={styles.inlineError}>{error}</p>}
-        <div className={styles.actions}>
+        {error && <p className="fm-feedback fm-feedback-error">{error}</p>}
+        <div className="fm-actions">
           <button
             type="button"
-            className={styles.btnPrimary}
+            className="fm-btn fm-btn-primary"
             onClick={handleConfirm}
             disabled={busy}
           >
@@ -121,7 +122,7 @@ export const CorrectionReasonModal: React.FC<{
           </button>
           <button
             type="button"
-            className={styles.btnGhost}
+            className="fm-btn fm-btn-ghost"
             onClick={onClose}
             disabled={busy}
           >

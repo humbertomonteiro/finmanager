@@ -233,261 +233,261 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
   };
 
   return (
-    <form className={styles.form} onSubmit={handleSubmit} aria-label={editing ? "Editar pedido" : "Novo pedido"}>
-      {!embedded && (
-        <div className={styles.formHeader}>
-          <h2 className={styles.formTitle}>
-            {editing ? "Editar pedido" : prefill ? "Repetir pedido" : "Novo pedido da gráfica"}
-          </h2>
-          <button type="button" className={styles.btnGhost} onClick={onClose}>
-            Fechar
-          </button>
-        </div>
-      )}
+    <form
+      className={styles.form}
+      onSubmit={handleSubmit}
+      aria-label={editing ? "Editar pedido" : "Novo pedido"}
+    >
+      <div className={styles.body}>
+        {!embedded && (
+          <div className={styles.formHeader}>
+            <h2 className={styles.formTitle}>
+              {editing ? "Editar pedido" : prefill ? "Repetir pedido" : "Novo pedido da gráfica"}
+            </h2>
+            <button type="button" className="fm-btn fm-btn-ghost" onClick={onClose}>
+              Fechar
+            </button>
+          </div>
+        )}
 
-      <div className={styles.field}>
-        <label className={styles.label}>Cliente</label>
-        <CustomerSearchInput
-          customers={customers}
-          selectedCustomer={selectedCustomer}
-          onCustomerSelect={setSelectedCustomer}
-          onCreateCustomer={editing ? undefined : handleCreateCustomer}
-          recentIds={recentCustomerIds}
-          disabled={!!editing}
-          placeholder="Buscar por nome ou telefone..."
-        />
-        {editing && (
-          <p className={styles.hint}>
-            O cliente do pedido não muda na edição.
+        <div>
+          <span className="fm-field-label">Cliente</span>
+          <CustomerSearchInput
+            customers={customers}
+            selectedCustomer={selectedCustomer}
+            onCustomerSelect={setSelectedCustomer}
+            onCreateCustomer={editing ? undefined : handleCreateCustomer}
+            recentIds={recentCustomerIds}
+            disabled={!!editing}
+            placeholder="Buscar por nome ou telefone..."
+          />
+          {editing && (
+            <p className="fm-hint">O cliente do pedido não muda na edição.</p>
+          )}
+        </div>
+
+        <div>
+          <label className="fm-field-label" htmlFor="order-title">
+            Descrição do pedido
+          </label>
+          <input
+            id="order-title"
+            placeholder="Ex.: 20 copos personalizados — aniversário"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={200}
+            required
+          />
+        </div>
+
+        <fieldset className={styles.itemsFieldset}>
+          <legend className="fm-field-label">Itens (opcional)</legend>
+          {rows.map((row, index) => (
+            <div key={index} className={styles.itemRow}>
+              <input
+                className={styles.itemDescription}
+                placeholder="Item (ex.: copo personalizado)"
+                aria-label={`Descrição do item ${index + 1}`}
+                value={row.description}
+                onChange={(e) => updateRow(index, { description: e.target.value })}
+              />
+              <input
+                className={styles.itemQty}
+                placeholder="Qtd"
+                aria-label={`Quantidade do item ${index + 1}`}
+                inputMode="numeric"
+                value={row.quantity}
+                onChange={(e) => updateRow(index, { quantity: e.target.value })}
+              />
+              <input
+                className={styles.itemPrice}
+                placeholder="Preço un. (R$)"
+                aria-label={`Preço unitário do item ${index + 1}`}
+                inputMode="decimal"
+                value={row.unitPrice}
+                onChange={(e) => updateRow(index, { unitPrice: e.target.value })}
+              />
+              <button
+                type="button"
+                className="fm-btn fm-btn-danger-text fm-btn-sm"
+                aria-label={`Remover item ${index + 1}`}
+                disabled={rows.length === 1}
+                onClick={() => setRows((prev) => prev.filter((_, i) => i !== index))}
+              >
+                Remover
+              </button>
+            </div>
+          ))}
+          <div className="fm-actions">
+            <button
+              type="button"
+              className="fm-btn fm-btn-secondary"
+              onClick={() =>
+                setRows((prev) => [...prev, { description: "", quantity: "1", unitPrice: "" }])
+              }
+            >
+              Adicionar item
+            </button>
+          </div>
+          {itemsTotalCents > 0 && (
+            <p className="fm-hint">
+              Soma dos itens: {formatCurrency(itemsTotalCents)}
+            </p>
+          )}
+        </fieldset>
+
+        <div className={styles.grid2}>
+          <div>
+            <label className="fm-field-label" htmlFor="order-total">
+              Valor total (R$)
+            </label>
+            <input
+              id="order-total"
+              inputMode="decimal"
+              value={effectiveTotalInput}
+              onChange={(e) => {
+                setTotalTouched(true);
+                setTotalInput(e.target.value);
+              }}
+              required
+            />
+            {editing && editing.paidAmountCents > 0 && (
+              <p className="fm-hint">
+                Já recebido: {formatCurrency(editing.paidAmountCents)}. O total
+                não pode ficar abaixo disso.
+              </p>
+            )}
+          </div>
+          <div>
+            <label className="fm-field-label" htmlFor="order-delivery">
+              Entregar até
+            </label>
+            <input
+              id="order-delivery"
+              type="date"
+              value={deliveryDate}
+              onChange={(e) => setDeliveryDate(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label className="fm-field-label" htmlFor="order-cost">
+              Custo do material (R$, opcional)
+            </label>
+            <input
+              id="order-cost"
+              inputMode="decimal"
+              placeholder="Para o lucro sair certo"
+              value={costInput}
+              onChange={(e) => setCostInput(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="fm-field-label" htmlFor="order-notes">
+            Observações (arte, cores, texto…)
+          </label>
+          <textarea
+            id="order-notes"
+            rows={3}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            maxLength={1000}
+          />
+        </div>
+
+        {!editing && (
+          <fieldset className={styles.depositFieldset}>
+            <label className={styles.checkboxRow}>
+              <input
+                type="checkbox"
+                checked={withDeposit}
+                onChange={(e) => setWithDeposit(e.target.checked)}
+              />
+              <span>Receber sinal agora (libera a produção)</span>
+            </label>
+            {withDeposit && (
+              <div className={styles.grid2}>
+                <div>
+                  <label className="fm-field-label" htmlFor="order-deposit-amount">
+                    Valor do sinal (R$)
+                  </label>
+                  <input
+                    id="order-deposit-amount"
+                    inputMode="decimal"
+                    placeholder="Valor livre, ex.: metade do total"
+                    value={depositAmount}
+                    onChange={(e) => setDepositAmount(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="fm-field-label" htmlFor="order-deposit-date">
+                    Data do recebimento
+                  </label>
+                  <input
+                    id="order-deposit-date"
+                    type="date"
+                    value={depositDate}
+                    max={today}
+                    onChange={(e) => setDepositDate(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="fm-field-label" htmlFor="order-deposit-method">
+                    Recebido via
+                  </label>
+                  <select
+                    id="order-deposit-method"
+                    value={depositMethod}
+                    onChange={(e) => setDepositMethod(e.target.value as ReceiptPaymentMethod)}
+                  >
+                    {RECEIPT_METHODS.map((method) => (
+                      <option key={method} value={method}>
+                        {PAYMENT_METHOD_LABELS[method]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+            {withDeposit && isLocked(depositDate) && (
+              <CorrectionReasonField
+                lockedDateCivil={depositDate}
+                closingDateCivil={lockingClosing(depositDate)?.dateCivil}
+                value={depositCorrectionReason}
+                onChange={setDepositCorrectionReason}
+                id="order-deposit-correction"
+              />
+            )}
+            {!withDeposit && (
+              <p className="fm-hint">
+                Sem sinal, o pedido fica aguardando e a produção só começa
+                depois que o sinal for registrado.
+              </p>
+            )}
+          </fieldset>
+        )}
+
+        {feedback && (
+          <p className="fm-feedback fm-feedback-error" role="status">
+            {feedback}
           </p>
         )}
       </div>
 
-      <div className={styles.field}>
-        <label className={styles.label} htmlFor="order-title">
-          Descrição do pedido
-        </label>
-        <input
-          id="order-title"
-          className={styles.input}
-          placeholder="Ex.: 20 copos personalizados — aniversário"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          maxLength={200}
-          required
-        />
-      </div>
-
-      <fieldset className={styles.itemsFieldset}>
-        <legend className={styles.label}>Itens (opcional)</legend>
-        {rows.map((row, index) => (
-          <div key={index} className={styles.itemRow}>
-            <input
-              className={styles.input}
-              placeholder="Item (ex.: copo personalizado)"
-              aria-label={`Descrição do item ${index + 1}`}
-              value={row.description}
-              onChange={(e) => updateRow(index, { description: e.target.value })}
-            />
-            <input
-              className={styles.inputQty}
-              placeholder="Qtd"
-              aria-label={`Quantidade do item ${index + 1}`}
-              inputMode="numeric"
-              value={row.quantity}
-              onChange={(e) => updateRow(index, { quantity: e.target.value })}
-            />
-            <input
-              className={styles.inputPrice}
-              placeholder="Preço un. (R$)"
-              aria-label={`Preço unitário do item ${index + 1}`}
-              inputMode="decimal"
-              value={row.unitPrice}
-              onChange={(e) => updateRow(index, { unitPrice: e.target.value })}
-            />
-            <button
-              type="button"
-              className={styles.btnGhostDanger}
-              aria-label={`Remover item ${index + 1}`}
-              disabled={rows.length === 1}
-              onClick={() => setRows((prev) => prev.filter((_, i) => i !== index))}
-            >
-              Remover
-            </button>
-          </div>
-        ))}
-        <button
-          type="button"
-          className={styles.btnSecondary}
-          onClick={() =>
-            setRows((prev) => [...prev, { description: "", quantity: "1", unitPrice: "" }])
-          }
-        >
-          Adicionar item
+      <div className={styles.footer}>
+        <button type="button" className="fm-btn fm-btn-ghost" onClick={onClose}>
+          Cancelar
         </button>
-        {itemsTotalCents > 0 && (
-          <p className={styles.hint}>Soma dos itens: {formatCurrency(itemsTotalCents)}</p>
-        )}
-      </fieldset>
-
-      <div className={styles.grid2}>
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="order-total">
-            Valor total (R$)
-          </label>
-          <input
-            id="order-total"
-            className={styles.input}
-            inputMode="decimal"
-            value={effectiveTotalInput}
-            onChange={(e) => {
-              setTotalTouched(true);
-              setTotalInput(e.target.value);
-            }}
-            required
-          />
-          {editing && editing.paidAmountCents > 0 && (
-            <p className={styles.hint}>
-              Já recebido: {formatCurrency(editing.paidAmountCents)}. O total não
-              pode ficar abaixo disso.
-            </p>
-          )}
-        </div>
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="order-delivery">
-            Entregar até
-          </label>
-          <input
-            id="order-delivery"
-            className={styles.input}
-            type="date"
-            value={deliveryDate}
-            onChange={(e) => setDeliveryDate(e.target.value)}
-            required
-          />
-        </div>
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="order-cost">
-            Custo do material (R$, opcional)
-          </label>
-          <input
-            id="order-cost"
-            className={styles.input}
-            inputMode="decimal"
-            placeholder="Para o lucro sair certo"
-            value={costInput}
-            onChange={(e) => setCostInput(e.target.value)}
-          />
-        </div>
-      </div>
-
-      <div className={styles.field}>
-        <label className={styles.label} htmlFor="order-notes">
-          Observações (arte, cores, texto…)
-        </label>
-        <textarea
-          id="order-notes"
-          className={styles.textarea}
-          rows={3}
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          maxLength={1000}
-        />
-      </div>
-
-      {!editing && (
-        <fieldset className={styles.depositFieldset}>
-          <label className={styles.checkboxRow}>
-            <input
-              type="checkbox"
-              checked={withDeposit}
-              onChange={(e) => setWithDeposit(e.target.checked)}
-            />
-            <span>Receber sinal agora (libera a produção)</span>
-          </label>
-          {withDeposit && (
-            <div className={styles.grid2}>
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="order-deposit-amount">
-                  Valor do sinal (R$)
-                </label>
-                <input
-                  id="order-deposit-amount"
-                  className={styles.input}
-                  inputMode="decimal"
-                  placeholder="Valor livre, ex.: metade do total"
-                  value={depositAmount}
-                  onChange={(e) => setDepositAmount(e.target.value)}
-                  required
-                />
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="order-deposit-date">
-                  Data do recebimento
-                </label>
-                <input
-                  id="order-deposit-date"
-                  className={styles.input}
-                  type="date"
-                  value={depositDate}
-                  max={today}
-                  onChange={(e) => setDepositDate(e.target.value)}
-                  required
-                />
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="order-deposit-method">
-                  Recebido via
-                </label>
-                <select
-                  id="order-deposit-method"
-                  className={styles.input}
-                  value={depositMethod}
-                  onChange={(e) => setDepositMethod(e.target.value as ReceiptPaymentMethod)}
-                >
-                  {RECEIPT_METHODS.map((method) => (
-                    <option key={method} value={method}>
-                      {PAYMENT_METHOD_LABELS[method]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
-          {withDeposit && isLocked(depositDate) && (
-            <CorrectionReasonField
-              lockedDateCivil={depositDate}
-              closingDateCivil={lockingClosing(depositDate)?.dateCivil}
-              value={depositCorrectionReason}
-              onChange={setDepositCorrectionReason}
-              id="order-deposit-correction"
-            />
-          )}
-          {!withDeposit && (
-            <p className={styles.hint}>
-              Sem sinal, o pedido fica aguardando e a produção só começa depois
-              que o sinal for registrado.
-            </p>
-          )}
-        </fieldset>
-      )}
-
-      {feedback && (
-        <p className={styles.feedbackError} role="status">
-          {feedback}
-        </p>
-      )}
-
-      <div className={styles.actions}>
-        <button type="submit" className={styles.btnPrimary} disabled={saving}>
+        <button type="submit" className="fm-btn fm-btn-primary" disabled={saving}>
           {saving
             ? "Salvando…"
             : editing
               ? "Salvar alterações"
               : "Criar pedido"}
-        </button>
-        <button type="button" className={styles.btnGhost} onClick={onClose}>
-          Cancelar
         </button>
       </div>
     </form>

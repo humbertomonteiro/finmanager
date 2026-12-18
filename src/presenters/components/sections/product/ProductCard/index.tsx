@@ -1,13 +1,14 @@
 // src/presenters/components/sections/product/ProductCard/index.tsx
+// Linha de produto: nome, pill de estoque e preço; detalhe ao tocar.
 import { useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { Product } from "../../../../../domain/entities/Product";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { formatCount, formatPercent } from "../../../../../utils/formatNumber";
 import { useProduct } from "../../../../contexts/ProductContext";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./productCard.module.css";
 import { MdEdit, MdDelete } from "react-icons/md";
-import { FaBox } from "react-icons/fa6";
 
 interface ProductCardProps {
   product: Product;
@@ -20,21 +21,19 @@ export default function ProductCard({
 }: ProductCardProps) {
   const { deleteProduct } = useProduct();
   const [deleting, setDeleting] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   const profit = product.salePriceCents - product.costPriceCents;
   const margin =
-    product.costPriceCents > 0
-      ? ((profit / product.costPriceCents) * 100).toFixed(1)
-      : "0";
+    product.costPriceCents > 0 ? (profit / product.costPriceCents) * 100 : 0;
 
   const stock = product.stock ?? 0;
-  const stockStatus = stock === 0 ? "out" : stock <= 10 ? "low" : "ok";
-  const stockLabel =
+  const stockPill =
     stock === 0
-      ? "Sem estoque"
-      : stock <= 10
-      ? `Baixo — ${stock} unid.`
-      : `${stock} unid.`;
+      ? { label: "Acabou", className: "fm-pill-red" }
+      : stock <= 5
+        ? { label: `Restam ${formatCount(stock)}`, className: "fm-pill-amber" }
+        : { label: `${formatCount(stock)} un.`, className: "fm-pill-neutral" };
 
   const handleDelete = async () => {
     if (!confirm(`Excluir "${product.name}"? Esta ação não pode ser desfeita.`))
@@ -49,82 +48,85 @@ export default function ProductCard({
     }
   };
 
+  const metaParts = [`#${product.code}`];
+  if (product.supplier && product.supplier !== "Desconhecido") {
+    metaParts.push(product.supplier);
+  }
+
   return (
-    <div
-      className={`${styles.card} ${
-        stockStatus === "out" ? styles.cardOut : ""
-      }`}
-    >
-      {/* Header */}
-      <div className={styles.header}>
-        <div className={styles.nameBlock}>
-          <div className={styles.name}>{product.name}</div>
-          <div className={styles.code}>#{product.code}</div>
-        </div>
-        <div className={styles.actions}>
-          <button
-            className={styles.actionBtn}
-            onClick={() => handleActiveView("new-product", product)}
-            title="Editar produto"
-          >
-            <MdEdit />
-          </button>
-          <button
-            className={`${styles.actionBtn} ${styles.actionDelete}`}
-            onClick={handleDelete}
-            disabled={deleting}
-            title="Excluir produto"
-          >
-            <MdDelete />
-          </button>
-        </div>
-      </div>
+    <div>
+      <button
+        type="button"
+        className="fm-row"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span className="fm-row-main">
+          <span className="fm-row-title">{product.name}</span>
+          <span className="fm-row-meta">{metaParts.join(" · ")}</span>
+        </span>
+        <span className="fm-row-side">
+          <span className="fm-row-value">{formatCurrency(product.salePriceCents)}</span>
+          <span className={`fm-pill ${stockPill.className}`}>{stockPill.label}</span>
+        </span>
+      </button>
 
-      {product.description && (
-        <p className={styles.description}>{product.description}</p>
+      {expanded && (
+        <div className="fm-detail">
+          {product.description && (
+            <div className="fm-detail-desc">{product.description}</div>
+          )}
+          <div className="fm-pairs">
+            <div>
+              <div className="fm-pair-label">Custo</div>
+              <div className="fm-pair-value">{formatCurrency(product.costPriceCents)}</div>
+            </div>
+            <div>
+              <div className="fm-pair-label">Venda</div>
+              <div className="fm-pair-value">{formatCurrency(product.salePriceCents)}</div>
+            </div>
+            <div>
+              <div className="fm-pair-label">Lucro unitário</div>
+              <div className={`fm-pair-value ${profit >= 0 ? styles.profit : styles.loss}`}>
+                {formatCurrency(profit)} ({formatPercent(margin)})
+              </div>
+            </div>
+            <div>
+              <div className="fm-pair-label">Estoque</div>
+              <div className="fm-pair-value">{formatCount(stock)} un.</div>
+            </div>
+            <div>
+              <div className="fm-pair-label">Fornecedor</div>
+              <div className="fm-pair-value">
+                {product.supplier && product.supplier !== "Desconhecido"
+                  ? product.supplier
+                  : "Não informado"}
+              </div>
+            </div>
+            <div>
+              <div className="fm-pair-label">Código</div>
+              <div className="fm-pair-value">#{product.code}</div>
+            </div>
+          </div>
+          <div className="fm-actions">
+            <button
+              type="button"
+              className="fm-btn fm-btn-secondary"
+              onClick={() => handleActiveView("new-product", product)}
+            >
+              <MdEdit /> Editar
+            </button>
+            <button
+              type="button"
+              className="fm-btn fm-btn-danger-text"
+              onClick={handleDelete}
+              disabled={deleting}
+            >
+              <MdDelete /> {deleting ? "Excluindo…" : "Excluir"}
+            </button>
+          </div>
+        </div>
       )}
-
-      {/* Price grid */}
-      <div className={styles.priceGrid}>
-        <div className={styles.priceItem}>
-          <div className={styles.priceLabel}>Custo</div>
-          <div className={`${styles.priceValue} ${styles.priceCost}`}>
-            {formatCurrency(product.costPriceCents)}
-          </div>
-        </div>
-        <div className={styles.priceItem}>
-          <div className={styles.priceLabel}>Venda</div>
-          <div className={`${styles.priceValue} ${styles.priceSale}`}>
-            {formatCurrency(product.salePriceCents)}
-          </div>
-        </div>
-        <div className={styles.priceItem}>
-          <div className={styles.priceLabel}>Lucro</div>
-          <div
-            className={`${styles.priceValue} ${
-              profit >= 0 ? styles.priceProfit : styles.priceLoss
-            }`}
-          >
-            {margin}%
-          </div>
-        </div>
-      </div>
-
-      {/* Footer */}
-      <div className={styles.footer}>
-        <div
-          className={`${styles.stockPill} ${styles["stock_" + stockStatus]}`}
-        >
-          <div className={styles.stockDot} />
-          {stockLabel}
-        </div>
-        {product.supplier && product.supplier !== "Desconhecido" && (
-          <div className={styles.supplier}>
-            <FaBox />
-            {product.supplier}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

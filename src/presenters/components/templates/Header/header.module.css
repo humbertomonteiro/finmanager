@@ -1,97 +1,77 @@
-/* header.module.css */
-
 .header {
-  height: var(--topbar-h, 52px);
-  background: var(--surface-1);
-  border-bottom: 1px solid var(--border);
+  height: var(--topbar-h);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
-  gap: 12px;
-  flex-shrink: 0;
+  gap: var(--s-3);
+  padding: 0 var(--s-5);
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
-  z-index: 50;
+  z-index: 100;
 }
 
-/* ── Left ── */
 .left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--s-2);
+  min-width: 0;
 }
 
 .menuBtn {
-  width: 32px;
-  height: 32px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: var(--r-md);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  display: flex;
+  color: var(--text-2);
+  font-size: 20px;
+  display: none;
   align-items: center;
   justify-content: center;
-  color: var(--text-2);
-  font-size: 16px;
-  cursor: pointer;
-  transition: all var(--t-fast);
-  flex-shrink: 0;
 }
-
 .menuBtn:hover {
-  border-color: var(--border-2);
+  background: var(--surface-2);
   color: var(--text-1);
 }
 
 .pageTitle {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 18px;
+  font-weight: 700;
   color: var(--text-1);
-  letter-spacing: -0.2px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* ── Right ── */
 .right {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.quickBtn {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  padding: 7px 13px;
-  color: var(--text-2);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all var(--t-fast);
-  white-space: nowrap;
-}
-
-.quickBtn:hover {
-  border-color: var(--accent-border);
-  color: var(--accent);
-  background: var(--accent-subtle);
-}
-
-.quickBtn svg {
-  font-size: 14px;
+  gap: var(--s-2);
   flex-shrink: 0;
 }
 
-/* ── Responsive ── */
-@media (max-width: 640px) {
-  .quickLabel {
-    display: none;
-  }
+.primaryBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 var(--s-5);
+  border-radius: var(--r-md);
+  background: var(--accent-strong);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}
+.primaryBtn:hover {
+  background: var(--accent-strong-hover);
+}
 
-  .quickBtn {
-    padding: 7px 10px;
+@media (max-width: 1023px) {
+  .header {
+    padding: 0 var(--s-4);
+  }
+  /* No celular, a ação primária é o '+' da barra inferior. */
+  .primaryBtn {
+    display: none;
   }
 }

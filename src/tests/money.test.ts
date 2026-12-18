@@ -76,6 +76,13 @@ describe("formatMoneyCents / moneyCentsToInput", () => {
     expect(formatMoneyCents(99)).toContain("0,99");
   });
 
+  it("padroniza o negativo como \"− R$ x\" (U+2212 + espaço)", () => {
+    const formatted = formatMoneyCents(-123456);
+    expect(formatted.startsWith("− ")).toBe(true);
+    expect(formatted).toContain("1.234,56");
+    expect(formatted).not.toContain("-");
+  });
+
   it("gera texto de entrada editável", () => {
     expect(moneyCentsToInput(123456)).toBe("1.234,56");
     expect(moneyCentsToInput(5000)).toBe("50,00");
