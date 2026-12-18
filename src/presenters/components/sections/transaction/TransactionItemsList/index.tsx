@@ -1,8 +1,11 @@
 // src/presenters/components/sections/transaction/TransactionItemsList/index.tsx
+// Itens do lançamento com steppers grandes e aviso de estoque em texto.
 import React from "react";
+import { FaMinus, FaPlus, FaXmark } from "react-icons/fa6";
 import { TransactionItem } from "../../../../../domain/entities/Transaction";
 import { Product } from "../../../../../domain/entities/Product";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { formatCount } from "../../../../../utils/formatNumber";
 import styles from "./transactionItemsList.module.css";
 
 interface TransactionItemsListProps {
@@ -45,8 +48,9 @@ export const TransactionItemsList: React.FC<TransactionItemsListProps> = ({
     <div className={styles.wrapper}>
       <div className={styles.header}>
         <span className={styles.headerTitle}>
-          {items.length} {items.length === 1 ? "item" : "itens"} · {totalQty}{" "}
-          unid.
+          {formatCount(items.length)}{" "}
+          {items.length === 1 ? "item" : "itens"} · {formatCount(totalQty)}{" "}
+          un.
         </span>
         <span className={styles.headerSubtotal}>
           {formatCurrency(subtotalCents)}
@@ -64,82 +68,68 @@ export const TransactionItemsList: React.FC<TransactionItemsListProps> = ({
 
           return (
             <div
-              key={i}
+              key={`${item.productId}-${i}`}
               className={`${styles.row} ${!stockOk ? styles.rowWarning : ""}`}
             >
-              {/* Name + stock */}
               <div className={styles.info}>
                 <div className={styles.name}>{item.name}</div>
                 <div className={styles.meta}>
-                  {formatCurrency(item.unitPriceCents)}/un
-                  {product && (
-                    <span
-                      className={`${styles.stock} ${
-                        !stockOk ? styles.stockWarn : ""
-                      }`}
-                    >
-                      ·{" "}
-                      {!stockOk
-                        ? `⚠️ Estoque: ${available}`
-                        : `Estoque: ${available}`}
-                    </span>
+                  <span>{formatCurrency(item.unitPriceCents)} por unidade</span>
+                  {product && stockOk && (
+                    <span>Estoque: {formatCount(available)}</span>
                   )}
                 </div>
+                {product && !stockOk && (
+                  <span className="fm-pill fm-pill-red">
+                    Estoque insuficiente: só há {formatCount(available)}
+                  </span>
+                )}
               </div>
 
-              {/* Qty controls */}
               <div className={styles.controls}>
+                <div className="fm-stepper">
+                  <button
+                    type="button"
+                    className="fm-stepper-btn"
+                    onClick={() => changeQty(i, -1)}
+                    aria-label={`Diminuir quantidade de ${item.name}`}
+                  >
+                    <FaMinus aria-hidden />
+                  </button>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    className="fm-stepper-input"
+                    value={item.quantity}
+                    min={1}
+                    onChange={(e) => {
+                      const v = parseInt(e.target.value);
+                      if (!isNaN(v) && v > 0) onUpdateQuantity(i, v);
+                    }}
+                    aria-label={`Quantidade de ${item.name}`}
+                  />
+                  <button
+                    type="button"
+                    className="fm-stepper-btn"
+                    onClick={() => changeQty(i, 1)}
+                    aria-label={`Aumentar quantidade de ${item.name}`}
+                  >
+                    <FaPlus aria-hidden />
+                  </button>
+                </div>
+                <span className={styles.total}>
+                  {formatCurrency(lineTotalCents)}
+                </span>
                 <button
                   type="button"
-                  className={styles.qtyBtn}
-                  onClick={() => changeQty(i, -1)}
-                  aria-label="Reduzir"
+                  className={styles.removeBtn}
+                  onClick={() => onRemoveItem(i)}
+                  aria-label={`Remover ${item.name}`}
+                  title="Remover item"
                 >
-                  −
-                </button>
-                <input
-                  type="number"
-                  className={styles.qtyInput}
-                  value={item.quantity}
-                  min={1}
-                  onChange={(e) => {
-                    const v = parseInt(e.target.value);
-                    if (!isNaN(v) && v > 0) onUpdateQuantity(i, v);
-                  }}
-                  aria-label="Quantidade"
-                />
-                <button
-                  type="button"
-                  className={styles.qtyBtn}
-                  onClick={() => changeQty(i, 1)}
-                  aria-label="Aumentar"
-                >
-                  +
+                  <FaXmark aria-hidden />
                 </button>
               </div>
-
-              {/* Line total */}
-              <div className={styles.total}>{formatCurrency(lineTotalCents)}</div>
-
-              {/* Remove */}
-              <button
-                type="button"
-                className={styles.removeBtn}
-                onClick={() => onRemoveItem(i)}
-                aria-label="Remover item"
-                title="Remover"
-              >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M18 6L6 18M6 6l12 12" />
-                </svg>
-              </button>
             </div>
           );
         })}

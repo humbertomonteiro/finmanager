@@ -11,6 +11,7 @@ import { deliveryUrgency } from "../../../../domain/services/orders";
 import { useAuth } from "../../../contexts/AuthContext";
 import { FiLogOut } from "react-icons/fi";
 import { ActiveViewProps } from "../../../pages/Dashboard";
+import { formatCount } from "../../../../utils/formatNumber";
 
 interface SidebarItem {
   id: string;
@@ -53,6 +54,32 @@ const Sidebar: React.FC<SidebarProps> = ({
     todayCivilDate()
   ).length;
 
+  const badgeFor = (item: SidebarItem): { count: number; label: string } | null => {
+    if (!item.showBadge) return null;
+    if (item.id === "orders") {
+      return urgentOrders > 0
+        ? {
+            count: urgentOrders,
+            label: `${formatCount(urgentOrders)} ${urgentOrders === 1 ? "pedido urgente" : "pedidos urgentes"} (atrasados ou para hoje)`,
+          }
+        : null;
+    }
+    if (item.id === "cash-closing") {
+      return unclosedDays > 0
+        ? {
+            count: unclosedDays,
+            label: `${formatCount(unclosedDays)} ${unclosedDays === 1 ? "dia sem fechar" : "dias sem fechar"}`,
+          }
+        : null;
+    }
+    return pendingCredit > 0
+      ? {
+          count: pendingCredit,
+          label: `${formatCount(pendingCredit)} ${pendingCredit === 1 ? "fiado em aberto" : "fiados em aberto"}`,
+        }
+      : null;
+  };
+
   // Group items
   const groups = items.reduce<Record<string, SidebarItem[]>>((acc, item) => {
     const g = item.group || "Menu";
@@ -79,9 +106,9 @@ const Sidebar: React.FC<SidebarProps> = ({
             <path d="M2 12l10 5 10-5" />
           </svg>
         </div>
-        <div>
+        <div className={styles.logoTexts}>
           <div className={styles.logoText}>FinManager</div>
-          <div className={styles.logoSub}>Gestão Financeira</div>
+          <div className={styles.logoSub}>Lojinha e gráfica</div>
         </div>
         <button
           className={styles.closeBtn}
@@ -93,44 +120,33 @@ const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Navigation */}
-      <nav className={styles.nav}>
+      <nav className={styles.nav} aria-label="Navegação principal">
         {Object.entries(groups).map(([groupName, groupItems]) => (
           <div key={groupName} className={styles.navGroup}>
             <div className={styles.navGroupLabel}>{groupName}</div>
             {groupItems.map((item) => {
-              const isActive =
-                activeView === item.id ||
-                // (item.id === "dashboard" && activeView === "dashboard") ||
-                (item.id === "transactions" && activeView === "transactions");
-
-              const badge = !item.showBadge
-                ? null
-                : item.id === "orders"
-                  ? urgentOrders > 0
-                    ? urgentOrders
-                    : null
-                  : item.id === "cash-closing"
-                    ? unclosedDays > 0
-                      ? unclosedDays
-                      : null
-                    : pendingCredit > 0
-                      ? pendingCredit
-                      : null;
+              const isActive = activeView === item.id;
+              const badge = badgeFor(item);
 
               return (
                 <button
                   key={item.id}
-                  className={`${styles.navBtn} ${
-                    isActive ? styles.active : ""
-                  }`}
+                  className={`${styles.navBtn} ${isActive ? styles.active : ""}`}
                   onClick={item.onClick}
+                  aria-current={isActive ? "page" : undefined}
                 >
                   {item.icon && (
                     <span className={styles.navIcon}>{item.icon}</span>
                   )}
                   <span className={styles.navLabel}>{item.label}</span>
                   {badge !== null && (
-                    <span className={styles.badge}>{badge}</span>
+                    <span
+                      className={styles.badge}
+                      title={badge.label}
+                      aria-label={badge.label}
+                    >
+                      {formatCount(badge.count)}
+                    </span>
                   )}
                 </button>
               );
@@ -144,7 +160,9 @@ const Sidebar: React.FC<SidebarProps> = ({
         <div className={styles.userRow}>
           <div className={styles.userAvatar}>{initials}</div>
           <div className={styles.userInfo}>
-            <div className={styles.userName} title={userLabel}>{userLabel}</div>
+            <div className={styles.userName} title={userLabel}>
+              {userLabel}
+            </div>
             <div className={styles.userRole}>Conta da loja</div>
           </div>
           <button

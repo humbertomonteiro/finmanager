@@ -1,72 +1,130 @@
+// src/presenters/components/sections/customer/CustomersList/index.tsx
+// Clientes: ficha viva com saldo claro e as mesmas ações dos Fiados
+// (Receber e Cobrar no WhatsApp) no detalhe do cliente.
 import React, { useState, useMemo } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { useOrders } from "../../../../contexts/OrderContext";
+import { useSettings } from "../../../../contexts/SettingsContext";
+import { useClosing } from "../../../../contexts/ClosingContext";
+import {
+  CorrectionReasonField,
+} from "../../closing/CorrectionReason";
 import { ORDER_STATUS_LABELS } from "../../../../../domain/entities/GraphicOrder";
-import { formatCivilDate } from "../../../../../domain/civilDate";
+import { PAYMENT_METHOD_LABELS, type PaymentMethod } from "../../../../../domain/entities/Transaction";
+import type { ReceiptPaymentMethod } from "../../../../../domain/entities/CreditPayment";
+import { FiadoCharge } from "../../../../../domain/entities/FiadoCharge";
+import { formatCivilDate, todayCivilDate } from "../../../../../domain/civilDate";
+import {
+  moneyCentsToInput,
+  parseMoneyToCents,
+  tryParseMoneyToCents,
+} from "../../../../../domain/money";
+import {
+  allocatePayment,
+  buildFiadoGroups,
+  dueLabel,
+  normalizeNameKey,
+  saleDescription,
+  type FiadoCustomerGroup,
+} from "../../../../../domain/services/fiado";
+import {
+  buildChargeMessage,
+  buildWhatsAppUrl,
+  chooseChargeTemplateKind,
+  normalizeBrazilianPhone,
+} from "../../../../../domain/services/whatsapp";
 import { Customer } from "../../../../../domain/entities/Customer";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { formatCount } from "../../../../../utils/formatNumber";
 import { CreateCustomerForm } from "../CreateCustomerForm";
+import { EmptyState } from "../../../shared/EmptyState";
 import styles from "./customersList.module.css";
-import { FaUserPlus } from "react-icons/fa6";
+import { FaUserPlus, FaWhatsapp } from "react-icons/fa6";
+
+const RECEIPT_METHODS: ReceiptPaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
 
 export const CustomersList: React.FC = () => {
   const { customers, deleteCustomer } = useCustomer();
-  const { transactions } = useTransaction();
+  const {
+    transactions,
+    fiadoCharges,
+    registerFiadoPayment,
+    recordFiadoCharge,
+  } = useTransaction();
   const { orders } = useOrders();
+  const { settings } = useSettings();
+  const { isLocked, lockingClosing, fetchClosings } = useClosing();
+
+  const today = todayCivilDate();
   const [search, setSearch] = useState("");
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [paymentCustomerId, setPaymentCustomerId] = useState<string | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentDate, setPaymentDate] = useState(today);
+  const [paymentMethod, setPaymentMethod] = useState<ReceiptPaymentMethod>("pix");
+  const [paymentCorrectionReason, setPaymentCorrectionReason] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
 
-  const credits = useMemo(
-    () => transactions.filter((t) => t.type === "credit_sale" || t.type === "credit_service"),
-    [transactions]
+  const fiadoGroups = useMemo(
+    () => buildFiadoGroups(transactions, customers, fiadoCharges, today),
+    [transactions, customers, fiadoCharges, today]
   );
 
-  // Build stats per customer (by customerId when available, else by customerName)
+  const groupForCustomer = (customer: Customer): FiadoCustomerGroup | undefined =>
+    fiadoGroups.find(
+      (g) =>
+        (customer.id && g.customerId === customer.id) ||
+        normalizeNameKey(g.customerName) === normalizeNameKey(customer.name)
+    );
+
   const customerStats = useMemo(() => {
     return customers.map((c) => {
-      const linked = credits.filter(
-        (t) => t.customerId === c.id || (!t.customerId && t.customerName === c.name)
-      );
-      const pending = linked.filter((t) => t.remainingCents > 0);
-      const paid = linked.filter((t) => t.remainingCents === 0);
+      const group = groupForCustomer(c);
+      const linked = group ? [...group.openSales, ...group.settledSales] : [];
+      const pending = group?.openSales ?? [];
       const customerOrders = orders
         .filter(
           (o) =>
             o.customerId === c.id ||
             (!o.customerId && o.customerName === c.name)
         )
-        .sort((a, b) =>
-          a.deliveryDateCivil < b.deliveryDateCivil ? -1 : 1
-        );
+        .sort((a, b) => (a.deliveryDateCivil < b.deliveryDateCivil ? -1 : 1));
       return {
         customer: c,
-        totalPending: pending.reduce((s, t) => s + t.remainingCents, 0),
-        totalPaid: linked.reduce((s, t) => s + t.paidAmountCents, 0),
+        group,
+        totalPending: group?.totalRemainingCents ?? 0,
+        totalPaid: group?.totalPaidCents ?? 0,
         pendingCount: pending.length,
-        paidCount: paid.length,
+        paidCount: group?.settledSales.length ?? 0,
         transactions: linked,
         orders: customerOrders,
         ordersOpenCount: customerOrders.filter((o) => o.isOpen).length,
         ordersReceivable: customerOrders
           .filter((o) => o.isOpen)
           .reduce((s, o) => s + o.remainingCents, 0),
+        hasOverdue: group?.hasOverdue ?? false,
+        maxOverdueDays: group?.maxOverdueDays ?? 0,
+        earliestDue: group?.earliestDue,
       };
     });
-  }, [customers, credits, orders]);
+    // groupForCustomer lê fiadoGroups (dependência real).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customers, fiadoGroups, orders]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return customerStats.sort((a, b) => b.totalPending - a.totalPending);
+    const q = normalizeNameKey(search);
+    const digits = search.replace(/\D/g, "");
+    const matches = (s: (typeof customerStats)[number]) =>
+      !q ||
+      normalizeNameKey(s.customer.name).includes(q) ||
+      (digits.length >= 3 && (s.customer.phone || "").replace(/\D/g, "").includes(digits));
     return customerStats
-      .filter(
-        (s) =>
-          s.customer.name.toLowerCase().includes(q) ||
-          (s.customer.phone || "").includes(q)
-      )
+      .filter(matches)
       .sort((a, b) => b.totalPending - a.totalPending);
   }, [customerStats, search]);
 
@@ -93,8 +151,73 @@ export const CustomersList: React.FC = () => {
     }
   };
 
-  const fmtDate = (d?: Date) =>
-    d ? new Date(d).toLocaleDateString("pt-BR") : "—";
+  const handleChargeClick = (group: FiadoCustomerGroup, phoneDigits: string) => {
+    const templateKind = chooseChargeTemplateKind(group.openSales, today);
+    const charge = new FiadoCharge({
+      customerId: group.customerId,
+      customerName: group.customerName,
+      sentAt: new Date().toISOString(),
+      templateKind,
+      totalCents: group.totalRemainingCents,
+      dueDate: group.earliestDue,
+      phone: phoneDigits,
+    });
+    recordFiadoCharge(charge).catch((err) => {
+      setFeedback({
+        message: `A cobrança abriu no WhatsApp, mas não consegui registrar o envio: ${errorMessage(err)}`,
+        ok: false,
+      });
+    });
+  };
+
+  const openPaymentPanel = (customer: Customer, group: FiadoCustomerGroup) => {
+    setPaymentCustomerId(customer.id!);
+    setExpandedId(customer.id!);
+    setPaymentAmount(moneyCentsToInput(group.totalRemainingCents));
+    setPaymentDate(today);
+    setPaymentMethod("pix");
+    setPaymentCorrectionReason("");
+    setFeedback(null);
+  };
+
+  const handleRegisterPayment = async (group: FiadoCustomerGroup) => {
+    setBusy(`pay-${group.key}`);
+    setFeedback(null);
+    try {
+      const amountCents = parseMoneyToCents(paymentAmount);
+      const locked = isLocked(paymentDate);
+      if (locked && paymentCorrectionReason.trim().length < 3) {
+        throw new Error(
+          "Este recebimento é de um dia fechado: escreva o motivo da correção para registrar."
+        );
+      }
+      const payment = await registerFiadoPayment({
+        customerId: group.customerId,
+        customerName: group.customerName,
+        amountCents,
+        dateCivil: paymentDate,
+        paymentMethod,
+        correction: locked
+          ? { reason: paymentCorrectionReason.trim() }
+          : undefined,
+      });
+      if (locked) await fetchClosings();
+      setPaymentCustomerId(null);
+      setFeedback({
+        message:
+          payment.remainingAfterCents > 0
+            ? `Pagamento registrado. Saldo restante de ${group.customerName}: ${formatCurrency(payment.remainingAfterCents)}.`
+            : `Pagamento registrado. ${group.customerName} quitou o fiado.`,
+        ok: true,
+      });
+    } catch (err) {
+      setFeedback({ message: errorMessage(err), ok: false });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const parsedPaymentCents = tryParseMoneyToCents(paymentAmount);
 
   if (showCreateForm || editingCustomer) {
     return (
@@ -109,209 +232,404 @@ export const CustomersList: React.FC = () => {
 
   return (
     <div className={styles.container}>
-      {/* Summary */}
+      {/* Resumo */}
       <div className={styles.summaryGrid}>
         <div className={styles.summaryCard}>
           <div className={styles.summaryLabel}>Clientes cadastrados</div>
-          <div className={styles.summaryCount}>{customers.length}</div>
+          <div className={styles.summaryCount}>{formatCount(customers.length)}</div>
         </div>
-        <div className={`${styles.summaryCard} ${styles.summaryDebt}`}>
+        <div className={styles.summaryCard}>
           <div className={styles.summaryLabel}>Com pendências</div>
-          <div className={`${styles.summaryCount} ${styles.countDebt}`}>{totalDebtors}</div>
-          <div className={styles.summaryAmount}>{formatCurrency(totalPendingAll)}</div>
+          <div className={`${styles.summaryCount} ${totalDebtors > 0 ? styles.countDebt : ""}`}>
+            {formatCount(totalDebtors)}
+          </div>
+          <div className={styles.summaryAmount}>
+            {formatCurrency(totalPendingAll)} em aberto
+          </div>
         </div>
       </div>
 
-      {/* Controls */}
+      {feedback && (
+        <p
+          className={`fm-feedback ${feedback.ok ? "fm-feedback-ok" : "fm-feedback-error"}`}
+          role="status"
+        >
+          {feedback.message}
+        </p>
+      )}
+
+      {/* Controles */}
       <div className={styles.controls}>
-        <div className={styles.searchBox}>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <div className={`fm-search ${styles.searchBox}`}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <circle cx="11" cy="11" r="8" />
             <path d="m21 21-4.35-4.35" />
           </svg>
           <input
-            type="text"
+            type="search"
             placeholder="Buscar cliente..."
+            aria-label="Buscar cliente"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
           {search && (
-            <button onClick={() => setSearch("")} className={styles.clearSearch}>×</button>
+            <button onClick={() => setSearch("")} className="fm-search-clear" aria-label="Limpar busca">×</button>
           )}
         </div>
-        <button className={styles.btnNew} onClick={() => setShowCreateForm(true)}>
+        <button className="fm-btn fm-btn-primary" onClick={() => setShowCreateForm(true)}>
           <FaUserPlus />
           Novo Cliente
         </button>
       </div>
 
-      {/* List */}
+      <div className="fm-totalsbar" role="status">
+        <span>
+          <strong>{formatCount(filtered.length)}</strong>{" "}
+          {filtered.length === 1 ? "cliente" : "clientes"}
+        </span>
+        <span>
+          Em aberto <strong>{formatCurrency(totalPendingAll)}</strong>
+        </span>
+      </div>
+
+      {/* Lista */}
       {filtered.length === 0 ? (
-        <div className={styles.empty}>
-          <div className={styles.emptyIcon}>👤</div>
-          <div className={styles.emptyTitle}>
-            {search ? `Nenhum resultado para "${search}"` : "Nenhum cliente cadastrado"}
-          </div>
-          <div className={styles.emptySub}>
-            {!search && "Cadastre clientes para vincular nas vendas fiado."}
-          </div>
-          {!search && (
-            <button className={styles.btnNew} onClick={() => setShowCreateForm(true)} style={{ marginTop: 12 }}>
-              <FaUserPlus />
-              Cadastrar primeiro cliente
-            </button>
-          )}
-        </div>
+        search ? (
+          <EmptyState
+            variant="no-results"
+            title={`Nenhum cliente para "${search}"`}
+            text="Confira a escrita ou limpe a busca para ver todos."
+            actionLabel="Limpar busca"
+            onAction={() => setSearch("")}
+            secondaryLabel="Cadastrar cliente"
+            onSecondary={() => setShowCreateForm(true)}
+          />
+        ) : (
+          <EmptyState
+            variant="first"
+            title="Nenhum cliente cadastrado"
+            text="Cadastre clientes para vender fiado e cobrar no WhatsApp."
+            actionLabel="Cadastrar primeiro cliente"
+            onAction={() => setShowCreateForm(true)}
+          />
+        )
       ) : (
-        <div className={styles.list}>
-          {filtered.map(({ customer, totalPending, totalPaid, pendingCount, paidCount, transactions: txs, orders: customerOrders, ordersOpenCount, ordersReceivable }) => {
+        <div className="fm-list">
+          {filtered.map((stats) => {
+            const { customer, group, totalPending, totalPaid, pendingCount, paidCount, orders: customerOrders, ordersOpenCount, ordersReceivable } = stats;
             const isExpanded = expandedId === customer.id;
+            const phoneDigits = normalizeBrazilianPhone(customer.phone);
+            const paymentOpen = paymentCustomerId === customer.id && group;
+            let allocationPreview: ReturnType<typeof allocatePayment> | null = null;
+            let allocationError = "";
+            if (paymentOpen && parsedPaymentCents !== null && parsedPaymentCents > 0) {
+              try {
+                allocationPreview = allocatePayment(group.openSales, parsedPaymentCents);
+              } catch (err) {
+                allocationError = errorMessage(err);
+              }
+            }
+            const chargeMessage = group
+              ? buildChargeMessage({
+                  template:
+                    chooseChargeTemplateKind(group.openSales, today) === "overdue"
+                      ? settings.overdueTemplate
+                      : settings.gentleTemplate,
+                  customerName: group.customerName,
+                  openSales: group.openSales,
+                  pixKey: settings.pixKey,
+                })
+              : "";
+
             return (
-              <div key={customer.id} className={`${styles.card} ${pendingCount > 0 ? styles.cardDebt : ""}`}>
-                <div
-                  className={styles.cardHeader}
+              <div key={customer.id} className="fm-list-item">
+                <button
+                  type="button"
+                  className="fm-row"
+                  aria-expanded={isExpanded}
                   onClick={() => setExpandedId(isExpanded ? null : customer.id!)}
-                  role="button"
-                  style={{ cursor: "pointer" }}
                 >
-                  <div className={styles.avatar}>
+                  <span className={styles.avatar}>
                     {customer.name.slice(0, 2).toUpperCase()}
-                  </div>
-                  <div className={styles.customerInfo}>
-                    <div className={styles.customerName}>{customer.name}</div>
-                    {customer.phone && <div className={styles.customerPhone}>{customer.phone}</div>}
-                  </div>
-                  <div className={styles.cardRight}>
+                  </span>
+                  <span className="fm-row-main">
+                    <span className="fm-row-title">{customer.name}</span>
+                    <span className="fm-row-meta">
+                      {customer.phone || "Sem telefone"}
+                      {pendingCount > 0
+                        ? ` · ${formatCount(pendingCount)} ${pendingCount === 1 ? "fiado em aberto" : "fiados em aberto"}`
+                        : ""}
+                    </span>
+                  </span>
+                  <span className="fm-row-side">
                     {pendingCount > 0 ? (
-                      <div className={styles.debtInfo}>
-                        <div className={styles.debtAmount}>{formatCurrency(totalPending)}</div>
-                        <div className={styles.debtCount}>{pendingCount} pendente{pendingCount > 1 ? "s" : ""}</div>
-                      </div>
+                      <>
+                        <span className={`fm-row-value ${styles.debtValue}`}>
+                          {formatCurrency(totalPending)}
+                        </span>
+                        <span
+                          className={`fm-pill ${stats.hasOverdue ? "fm-pill-red" : stats.earliestDue === today ? "fm-pill-amber" : "fm-pill-neutral"}`}
+                        >
+                          {stats.hasOverdue
+                            ? `Vencido há ${formatCount(stats.maxOverdueDays)} ${stats.maxOverdueDays === 1 ? "dia" : "dias"}`
+                            : stats.earliestDue === today
+                              ? "Vence hoje"
+                              : "Em aberto"}
+                        </span>
+                      </>
                     ) : (
-                      <div className={styles.okBadge}>✓ Quitado</div>
+                      <span className="fm-pill fm-pill-green">Em dia</span>
                     )}
-                    <svg
-                      width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                      style={{ color: "var(--text-3)", transform: isExpanded ? "rotate(180deg)" : "none", transition: "transform 0.2s" }}
-                    >
-                      <polyline points="6 9 12 15 18 9" />
-                    </svg>
-                  </div>
-                </div>
+                  </span>
+                </button>
 
                 {isExpanded && (
-                  <div className={styles.expanded}>
-                    {/* Stats row */}
-                    <div className={styles.statsRow}>
-                      <div className={styles.stat}>
-                        <span className={styles.statLabel}>Pendente</span>
-                        <span className={`${styles.statValue} ${styles.statPending}`}>{formatCurrency(totalPending)}</span>
+                  <div className="fm-detail">
+                    {/* Saldo claro */}
+                    <div className={styles.balanceLine}>
+                      {totalPending > 0 ? (
+                        <>
+                          Deve <strong>{formatCurrency(totalPending)}</strong> no total
+                        </>
+                      ) : (
+                        "Nada em aberto com este cliente"
+                      )}
+                    </div>
+
+                    {/* Ações de fiado (mesmos fluxos de Vendas Fiado) */}
+                    {group && pendingCount > 0 && (
+                      <div className="fm-actions">
+                        <button
+                          type="button"
+                          className="fm-btn fm-btn-primary"
+                          onClick={() =>
+                            paymentOpen
+                              ? setPaymentCustomerId(null)
+                              : openPaymentPanel(customer, group)
+                          }
+                        >
+                          Receber
+                        </button>
+                        {phoneDigits ? (
+                          <a
+                            className="fm-btn fm-btn-whats-outline"
+                            href={buildWhatsAppUrl(phoneDigits, chargeMessage)}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={() => handleChargeClick(group, phoneDigits)}
+                          >
+                            <FaWhatsapp /> Cobrar no WhatsApp
+                          </a>
+                        ) : (
+                          <span className="fm-hint">
+                            Cadastre o telefone do cliente para cobrar no WhatsApp.
+                          </span>
+                        )}
                       </div>
-                      <div className={styles.stat}>
-                        <span className={styles.statLabel}>Recebido</span>
-                        <span className={`${styles.statValue} ${styles.statPaid}`}>{formatCurrency(totalPaid)}</span>
+                    )}
+
+                    {paymentOpen && group && (
+                      <form
+                        className={styles.paymentPanel}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleRegisterPayment(group);
+                        }}
+                      >
+                        <div className={styles.paymentFields}>
+                          <div>
+                            <label className="fm-field-label" htmlFor={`cust-pay-amount-${customer.id}`}>
+                              Valor recebido (R$)
+                            </label>
+                            <input
+                              id={`cust-pay-amount-${customer.id}`}
+                              inputMode="decimal"
+                              value={paymentAmount}
+                              onChange={(e) => setPaymentAmount(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label className="fm-field-label" htmlFor={`cust-pay-date-${customer.id}`}>
+                              Data do recebimento
+                            </label>
+                            <input
+                              id={`cust-pay-date-${customer.id}`}
+                              type="date"
+                              value={paymentDate}
+                              max={today}
+                              onChange={(e) => setPaymentDate(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label className="fm-field-label" htmlFor={`cust-pay-method-${customer.id}`}>
+                              Recebido via
+                            </label>
+                            <select
+                              id={`cust-pay-method-${customer.id}`}
+                              value={paymentMethod}
+                              onChange={(e) =>
+                                setPaymentMethod(e.target.value as ReceiptPaymentMethod)
+                              }
+                            >
+                              {RECEIPT_METHODS.map((method) => (
+                                <option key={method} value={method}>
+                                  {PAYMENT_METHOD_LABELS[method as PaymentMethod]}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        {isLocked(paymentDate) && (
+                          <CorrectionReasonField
+                            lockedDateCivil={paymentDate}
+                            closingDateCivil={lockingClosing(paymentDate)?.dateCivil}
+                            value={paymentCorrectionReason}
+                            onChange={setPaymentCorrectionReason}
+                            id={`cust-pay-correction-${customer.id}`}
+                          />
+                        )}
+                        {allocationPreview && (
+                          <div className={styles.allocationPreview}>
+                            <strong>Como o pagamento será aplicado (mais antiga primeiro):</strong>
+                            <ul>
+                              {allocationPreview.map((step) => (
+                                <li key={step.transaction.id}>
+                                  {saleDescription(step.transaction)} —{" "}
+                                  {formatCurrency(step.amountCents)}
+                                  {step.remainingAfterCents > 0
+                                    ? ` (restam ${formatCurrency(step.remainingAfterCents)})`
+                                    : " (quita esta venda)"}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        {allocationError && (
+                          <p className="fm-feedback fm-feedback-error">{allocationError}</p>
+                        )}
+                        <div className="fm-actions">
+                          <button
+                            type="submit"
+                            className="fm-btn fm-btn-green"
+                            disabled={busy === `pay-${group.key}` || !!allocationError}
+                          >
+                            {busy === `pay-${group.key}` ? "Registrando…" : "Confirmar pagamento"}
+                          </button>
+                          <button
+                            type="button"
+                            className="fm-btn fm-btn-ghost"
+                            onClick={() => setPaymentCustomerId(null)}
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    <div className="fm-pairs">
+                      <div>
+                        <div className="fm-pair-label">Recebido</div>
+                        <div className="fm-pair-value">{formatCurrency(totalPaid)}</div>
                       </div>
-                      <div className={styles.stat}>
-                        <span className={styles.statLabel}>Total fiados</span>
-                        <span className={styles.statValue}>{pendingCount + paidCount}</span>
+                      <div>
+                        <div className="fm-pair-label">Fiados</div>
+                        <div className="fm-pair-value">
+                          {formatCount(pendingCount)} em aberto · {formatCount(paidCount)} quitados
+                        </div>
                       </div>
-                      <div className={styles.stat}>
-                        <span className={styles.statLabel}>Pedidos em aberto</span>
-                        <span className={`${styles.statValue} ${ordersReceivable > 0 ? styles.statPending : ""}`}>
-                          {ordersOpenCount}
+                      <div>
+                        <div className="fm-pair-label">Pedidos em aberto</div>
+                        <div className="fm-pair-value">
+                          {formatCount(ordersOpenCount)}
                           {ordersReceivable > 0 ? ` · ${formatCurrency(ordersReceivable)}` : ""}
-                        </span>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="fm-pair-label">Telefone</div>
+                        <div className="fm-pair-value">{customer.phone || "Não informado"}</div>
                       </div>
                     </div>
 
-                    {/* Transactions */}
-                    {txs.length > 0 ? (
-                      <div className={styles.txList}>
-                        {[...txs]
-                          .sort((a, b) => new Date(b.date as Date).getTime() - new Date(a.date as Date).getTime())
-                          .map((t) => (
-                            <div key={t.id} className={`${styles.txItem} ${t.remainingCents === 0 ? styles.txPaid : styles.txPending}`}>
-                              <div className={styles.txLeft}>
-                                <span className={`${styles.txStatus} ${t.remainingCents === 0 ? styles.txStatusPaid : styles.txStatusPending}`}>
-                                  {t.remainingCents === 0 ? "✓" : "⏳"}
-                                </span>
-                                <div>
-                                  <div className={styles.txDesc}>
-                                    {t.items && t.items.length > 0
-                                      ? t.items.map((i) => `${i.name} ×${i.quantity}`).join(", ")
-                                      : t.description || "Serviço fiado"}
-                                  </div>
-                                  <div className={styles.txDate}>{fmtDate(t.date)}</div>
-                                </div>
-                              </div>
-                              <div className={`${styles.txAmount} ${t.remainingCents === 0 ? styles.txAmountPaid : styles.txAmountPending}`}>
-                                {formatCurrency(t.remainingCents > 0 ? t.remainingCents : t.valueCents)}
-                                {t.paidAmountCents > 0 && t.remainingCents > 0 && (
-                                  <span> restante de {formatCurrency(t.valueCents)}</span>
-                                )}
-                              </div>
-                            </div>
-                          ))}
+                    {/* Fiados do cliente */}
+                    {group && (group.openSales.length > 0 || group.settledSales.length > 0) ? (
+                      <div>
+                        <div className={styles.listTitle}>Fiados</div>
+                        {[...group.openSales, ...group.settledSales].map((t) => (
+                          <div key={t.id} className="fm-kv">
+                            <span className="fm-kv-label">
+                              {saleDescription(t)}
+                              <span className={styles.saleMeta}>
+                                {" "}
+                                · {formatCivilDate(t.dateCivil)}
+                                {t.remainingCents > 0
+                                  ? ` · ${dueLabel(t, today)}`
+                                  : ` · quitada em ${formatCivilDate(t.paidAtCivil ?? t.lastPaymentAtCivil)}`}
+                              </span>
+                            </span>
+                            <span className="fm-kv-value">
+                              {t.remainingCents > 0 ? (
+                                <>
+                                  {formatCurrency(t.remainingCents)}
+                                  <span className={styles.saleMeta}>
+                                    {" "}
+                                    desta venda faltam {formatCurrency(t.remainingCents)} de{" "}
+                                    {formatCurrency(t.valueCents)}
+                                  </span>
+                                </>
+                              ) : (
+                                formatCurrency(t.valueCents)
+                              )}
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     ) : (
-                      <div className={styles.noTx}>Nenhuma transação registrada</div>
+                      <p className="fm-hint">Nenhum fiado registrado para este cliente.</p>
                     )}
 
                     {/* Pedidos da gráfica */}
                     {customerOrders.length > 0 && (
-                      <div className={styles.txList}>
-                        <div className={styles.statLabel}>Pedidos da gráfica</div>
+                      <div>
+                        <div className={styles.listTitle}>Pedidos da gráfica</div>
                         {customerOrders.map((order) => (
-                          <div
-                            key={order.id}
-                            className={`${styles.txItem} ${order.isOpen ? styles.txPending : styles.txPaid}`}
-                          >
-                            <div className={styles.txLeft}>
-                              <span
-                                className={`${styles.txStatus} ${order.isOpen ? styles.txStatusPending : styles.txStatusPaid}`}
-                              >
-                                {order.status === "entregue" ? "✓" : order.status === "cancelado" ? "✕" : "⏳"}
+                          <div key={order.id} className="fm-kv">
+                            <span className="fm-kv-label">
+                              {order.title}
+                              <span className={styles.saleMeta}>
+                                {" "}
+                                · {ORDER_STATUS_LABELS[order.status]} · entrega{" "}
+                                {formatCivilDate(order.deliveryDateCivil)}
                               </span>
-                              <div>
-                                <div className={styles.txDesc}>{order.title}</div>
-                                <div className={styles.txDate}>
-                                  {ORDER_STATUS_LABELS[order.status]} · entrega{" "}
-                                  {formatCivilDate(order.deliveryDateCivil)}
-                                </div>
-                              </div>
-                            </div>
-                            <div
-                              className={`${styles.txAmount} ${order.isOpen && order.remainingCents > 0 ? styles.txAmountPending : styles.txAmountPaid}`}
-                            >
+                            </span>
+                            <span className="fm-kv-value">
                               {order.isOpen && order.remainingCents > 0
-                                ? formatCurrency(order.remainingCents)
+                                ? `faltam ${formatCurrency(order.remainingCents)} de ${formatCurrency(order.totalCents)}`
                                 : formatCurrency(order.totalCents)}
-                              {order.paidAmountCents > 0 && order.remainingCents > 0 && (
-                                <span> restante de {formatCurrency(order.totalCents)}</span>
-                              )}
-                            </div>
+                            </span>
                           </div>
                         ))}
                       </div>
                     )}
 
-                    {/* Notes */}
                     {customer.notes && (
-                      <div className={styles.notes}>
-                        <span className={styles.notesLabel}>Obs:</span> {customer.notes}
-                      </div>
+                      <p className="fm-hint">
+                        <strong>Obs:</strong> {customer.notes}
+                      </p>
                     )}
 
-                    {/* Actions */}
-                    <div className={styles.cardActions}>
+                    <div className="fm-actions">
                       <button
-                        className={styles.btnEdit}
+                        type="button"
+                        className="fm-btn fm-btn-secondary"
                         onClick={() => setEditingCustomer(customer)}
                       >
                         Editar
                       </button>
                       <button
-                        className={styles.btnDelete}
+                        type="button"
+                        className="fm-btn fm-btn-danger-text"
                         onClick={() => handleDelete(customer)}
                       >
                         Remover

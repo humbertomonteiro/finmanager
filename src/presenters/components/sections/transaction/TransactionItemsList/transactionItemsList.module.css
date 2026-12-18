@@ -1,160 +1,119 @@
-/* transactionItemsList.module.css */
-
 .wrapper {
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
-/* ── Header ── */
 .header {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
-  align-items: center;
-  padding: 9px 13px;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
+  gap: var(--s-3);
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--border-2);
 }
 
 .headerTitle {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  color: var(--text-2);
 }
 
 .headerSubtotal {
-  font-size: 13px;
+  font-size: 17px;
   font-weight: 700;
-  color: var(--text-2);
+  color: var(--text-1);
   font-variant-numeric: tabular-nums;
 }
 
-/* ── List ── */
 .list {
   display: flex;
   flex-direction: column;
 }
 
-/* ── Row ── */
 .row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 13px;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  min-height: 68px;
+  padding: 10px 0;
   border-bottom: 1px solid var(--border);
-  transition: background var(--t-fast);
 }
-
-.row:last-child { border-bottom: none; }
-.row:hover      { background: rgba(255,255,255,0.02); }
-
+.row:last-child {
+  border-bottom: none;
+}
 .rowWarning {
-  background: rgba(245, 158, 11, 0.05);
-  border-left: 2px solid var(--amber);
+  background: var(--red-subtle);
+  border-radius: var(--r-md);
+  padding-left: var(--s-2);
+  padding-right: var(--s-2);
 }
 
-/* Info */
-.info { flex: 1; min-width: 0; }
+.info {
+  flex: 1;
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+}
 
 .name {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--text-1);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .meta {
-  font-size: 11px;
-  color: var(--text-3);
-  margin-top: 2px;
   display: flex;
-  align-items: center;
-  gap: 4px;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
 }
 
-.stock      { color: var(--text-3); }
-.stockWarn  { color: var(--amber); font-weight: 500; }
-
-/* Controls */
 .controls {
   display: flex;
   align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
+  gap: var(--s-2);
+  margin-left: auto;
 }
 
-.qtyBtn {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  color: var(--text-2);
-  font-size: 15px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all var(--t-fast);
-  line-height: 1;
-}
-
-.qtyBtn:hover {
-  border-color: var(--border-2);
-  color: var(--text-1);
-}
-
-.qtyInput {
-  width: 44px;
-  text-align: center;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  padding: 4px 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-1);
-  outline: none;
-  font-variant-numeric: tabular-nums;
-}
-
-.qtyInput:focus {
-  border-color: var(--accent);
-}
-
-/* Total */
 .total {
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
   color: var(--text-1);
-  min-width: 64px;
+  font-variant-numeric: tabular-nums;
+  min-width: 84px;
   text-align: right;
-  flex-shrink: 0;
 }
 
-/* Remove */
 .removeBtn {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r-md);
-  display: flex;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-3);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--red);
+  font-size: 16px;
   cursor: pointer;
-  transition: all var(--t-fast);
-  flex-shrink: 0;
-  border: 1px solid transparent;
 }
 
-.removeBtn:hover {
-  background: var(--red-subtle);
-  border-color: var(--red-border);
-  color: var(--red);
+@media (max-width: 560px) {
+  .controls {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .total {
+    min-width: 0;
+  }
 }

@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { FaTriangleExclamation } from "react-icons/fa6";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { useProduct } from "../../../../contexts/ProductContext";
 import { useCustomer } from "../../../../contexts/CustomerContext";
@@ -15,6 +16,7 @@ import {
   importAccountData,
 } from "../../../../../infrastructure/backup/firestoreBackup";
 import type { ResetType } from "../../../../../domain/usecases/ResetSystemUsecase";
+import { formatCount } from "../../../../../utils/formatNumber";
 import { FiadoSettings } from "../../settings/FiadoSettings";
 import styles from "./systemResetSettings.module.css";
 
@@ -32,6 +34,12 @@ const RESET_LABELS: Record<ResetMode, string> = {
   all: "Resetar todo o sistema",
 };
 
+const SECTIONS = [
+  { id: "config-fiado", label: "Fiado e WhatsApp" },
+  { id: "config-backup", label: "Backup" },
+  { id: "config-perigo", label: "Zona de perigo" },
+];
+
 export const SystemResetSettings: React.FC = () => {
   const { transactions, fetchTransactions } = useTransaction();
   const { products, fetchProducts, resetSystem } = useProduct();
@@ -43,6 +51,7 @@ export const SystemResetSettings: React.FC = () => {
     message: string;
     type: "success" | "error";
   } | null>(null);
+  const [activeSection, setActiveSection] = useState("config-fiado");
 
   const [pendingImport, setPendingImport] = useState<BackupFile | null>(null);
   const [resetMode, setResetMode] = useState<ResetMode | null>(null);
@@ -59,6 +68,13 @@ export const SystemResetSettings: React.FC = () => {
     await Promise.all([fetchTransactions(), fetchProducts(), fetchCustomers()]);
   };
 
+  const goToSection = (id: string) => {
+    setActiveSection(id);
+    document
+      .getElementById(id)
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   const handleExport = async () => {
     if (!user) return;
     setBusy("export");
@@ -67,7 +83,7 @@ export const SystemResetSettings: React.FC = () => {
       downloadBackup(backup, backupFileName());
       const counts = backupCounts(backup);
       showResult(
-        `Backup baixado: ${counts.products} produtos, ${counts.customers} clientes, ${counts.transactions} transações. Guarde o arquivo em local seguro.`,
+        `Backup baixado: ${formatCount(counts.products)} produtos, ${formatCount(counts.customers)} clientes, ${formatCount(counts.transactions)} transações. Guarde o arquivo em local seguro.`,
         "success"
       );
     } catch (err) {
@@ -106,7 +122,7 @@ export const SystemResetSettings: React.FC = () => {
       await refreshAll();
       setPendingImport(null);
       showResult(
-        `Importação concluída: ${imported.products} produtos, ${imported.customers} clientes, ${imported.transactions} transações, ${imported.creditPayments} pagamentos de fiado.`,
+        `Importação concluída: ${formatCount(imported.products)} produtos, ${formatCount(imported.customers)} clientes, ${formatCount(imported.transactions)} transações, ${formatCount(imported.creditPayments)} pagamentos de fiado.`,
         "success"
       );
     } catch (err) {
@@ -122,7 +138,7 @@ export const SystemResetSettings: React.FC = () => {
   const handleReset = async () => {
     if (!user || !resetMode) return;
     if (confirmText.trim().toUpperCase() !== "APAGAR") {
-      showResult('Digite APAGAR para confirmar a exclusão.', "error");
+      showResult("Digite APAGAR para confirmar a exclusão.", "error");
       return;
     }
     setBusy("reset");
@@ -154,70 +170,87 @@ export const SystemResetSettings: React.FC = () => {
 
   return (
     <div className={styles.container}>
-      <div className={styles.pageHeader}>
-        <div className={styles.headerLeft}>
-          <div className={styles.headerIcon}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
-            </svg>
-          </div>
-          <div>
-            <div className={styles.pageTitle}>Configurações</div>
-            <div className={styles.pageSub}>
-              Conta: {user?.email ?? "—"} · backup e gerenciamento do sistema
-            </div>
-          </div>
+      <p className={styles.pageSub}>
+        Conta: {user?.email ?? "—"} · backup e gerenciamento do sistema
+      </p>
+
+      <nav className={styles.sectionNav} aria-label="Seções das configurações">
+        <div className="fm-chips">
+          {SECTIONS.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              className={`fm-chip ${activeSection === section.id ? "fm-chip-active" : ""}`}
+              aria-current={activeSection === section.id ? "true" : undefined}
+              onClick={() => goToSection(section.id)}
+            >
+              {section.label}
+            </button>
+          ))}
         </div>
-      </div>
+      </nav>
 
       {result && (
-        <div className={`${styles.feedback} ${styles["feedback_" + result.type]}`} role="status">
-          {result.type === "success" ? "✓" : "✕"} {result.message}
-        </div>
+        <p
+          className={`fm-feedback ${result.type === "success" ? "fm-feedback-ok" : "fm-feedback-error"}`}
+          role="status"
+        >
+          {result.message}
+        </p>
       )}
 
-      <div className={styles.statsCard}>
-        <div className={styles.statsTitle}>Resumo do sistema</div>
-        <div className={styles.statsGrid}>
-          <div className={styles.statItem}>
-            <div className={styles.statValue}>{transactions.length}</div>
-            <div className={styles.statLabel}>Transações</div>
+      <div className={styles.statsGrid}>
+        <div className={styles.statItem}>
+          <div className={styles.statValue}>{formatCount(transactions.length)}</div>
+          <div className={styles.statLabel}>Transações</div>
+        </div>
+        <div className={styles.statItem}>
+          <div className={styles.statValue}>{formatCount(products.length)}</div>
+          <div className={styles.statLabel}>Produtos</div>
+        </div>
+        <div className={styles.statItem}>
+          <div className={styles.statValue}>{formatCount(customers.length)}</div>
+          <div className={styles.statLabel}>Clientes</div>
+        </div>
+        <div className={styles.statItem}>
+          <div className={styles.statValue}>
+            {formatCount(
+              transactions.filter((t) => t.isCredit && t.remainingCents > 0).length
+            )}
           </div>
-          <div className={styles.statItem}>
-            <div className={styles.statValue}>{products.length}</div>
-            <div className={styles.statLabel}>Produtos</div>
-          </div>
-          <div className={styles.statItem}>
-            <div className={styles.statValue}>{customers.length}</div>
-            <div className={styles.statLabel}>Clientes</div>
-          </div>
-          <div className={styles.statItem}>
-            <div className={styles.statValue}>
-              {transactions.filter((t) => t.isCredit && t.remainingCents > 0).length}
-            </div>
-            <div className={styles.statLabel}>Fiados pendentes</div>
-          </div>
+          <div className={styles.statLabel}>Fiados pendentes</div>
         </div>
       </div>
 
       <FiadoSettings />
 
       {/* Backup */}
-      <div className={styles.backupCard}>
-        <div className={styles.statsTitle}>Backup dos dados</div>
-        <p className={styles.backupDesc}>
+      <section
+        id="config-backup"
+        className={styles.card}
+        aria-labelledby="backup-title"
+      >
+        <h2 id="backup-title" className={styles.cardTitle}>
+          Backup dos dados
+        </h2>
+        <p className={styles.desc}>
           Baixe uma cópia completa dos dados da conta (produtos, clientes,
           transações, pagamentos e cobranças de fiado e configurações) em
-          arquivo JSON. Guarde em local seguro — é a sua rede
-          de segurança. Para restaurar, importe o arquivo aqui.
+          arquivo JSON. Guarde em local seguro — é a sua rede de segurança.
+          Para restaurar, importe o arquivo aqui.
         </p>
-        <div className={styles.backupActions}>
-          <button className={styles.btnPrimary} onClick={handleExport} disabled={busy !== null}>
+        <div className="fm-actions">
+          <button
+            type="button"
+            className="fm-btn fm-btn-primary"
+            onClick={handleExport}
+            disabled={busy !== null}
+          >
             {busy === "export" ? "Gerando backup…" : "Baixar backup"}
           </button>
           <button
-            className={styles.btnSecondary}
+            type="button"
+            className="fm-btn fm-btn-secondary"
             onClick={() => fileInputRef.current?.click()}
             disabled={busy !== null}
           >
@@ -234,24 +267,35 @@ export const SystemResetSettings: React.FC = () => {
         </div>
 
         {pendingImport && importCounts && (
-          <div className={styles.importConfirm} role="alertdialog" aria-labelledby="import-title">
-            <p id="import-title" className={styles.importTitle}>
+          <div
+            className={styles.confirmBox}
+            role="alertdialog"
+            aria-labelledby="import-title"
+          >
+            <p id="import-title" className={styles.confirmTitle}>
               Confirmar importação?
             </p>
-            <p className={styles.backupDesc}>
-              O arquivo contém {importCounts.products} produtos,{" "}
-              {importCounts.customers} clientes, {importCounts.transactions}{" "}
-              transações, {importCounts.creditPayments} pagamentos de fiado e{" "}
-              {importCounts.fiadoCharges} cobranças registradas. Registros com
-              o mesmo código serão sobrescritos.
-              Recomendamos baixar um backup atual antes de importar.
+            <p className={styles.desc}>
+              O arquivo contém {formatCount(importCounts.products)} produtos,{" "}
+              {formatCount(importCounts.customers)} clientes,{" "}
+              {formatCount(importCounts.transactions)} transações,{" "}
+              {formatCount(importCounts.creditPayments)} pagamentos de fiado e{" "}
+              {formatCount(importCounts.fiadoCharges)} cobranças registradas.
+              Registros com o mesmo código serão sobrescritos. Recomendamos
+              baixar um backup atual antes de importar.
             </p>
-            <div className={styles.backupActions}>
-              <button className={styles.btnPrimary} onClick={handleImport} disabled={busy !== null}>
+            <div className="fm-actions">
+              <button
+                type="button"
+                className="fm-btn fm-btn-primary"
+                onClick={handleImport}
+                disabled={busy !== null}
+              >
                 {busy === "import" ? "Importando…" : "Importar agora"}
               </button>
               <button
-                className={styles.btnSecondary}
+                type="button"
+                className="fm-btn fm-btn-secondary"
                 onClick={() => setPendingImport(null)}
                 disabled={busy !== null}
               >
@@ -260,86 +304,104 @@ export const SystemResetSettings: React.FC = () => {
             </div>
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Danger zone */}
-      <div className={styles.dangerCard}>
-        <div className={styles.dangerHeader}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ color: "var(--red)", flexShrink: 0 }}>
-            <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-            <line x1="12" y1="9" x2="12" y2="13" />
-            <line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
-          <span className={styles.dangerTitle}>Zona de Perigo</span>
-        </div>
-        <p className={styles.dangerDesc}>
+      {/* Zona de perigo */}
+      <section
+        id="config-perigo"
+        className={`${styles.card} ${styles.dangerCard}`}
+        aria-labelledby="danger-title"
+      >
+        <h2 id="danger-title" className={styles.dangerTitle}>
+          <FaTriangleExclamation aria-hidden /> Zona de perigo
+        </h2>
+        <p className={styles.desc}>
           Estas ações são <strong>permanentes</strong>. Antes de apagar, o
           sistema baixa um backup completo e pede sua senha novamente.
         </p>
 
-        <div className={styles.dangerActions}>
-          <div className={styles.dangerAction}>
-            <div>
-              <div className={styles.actionTitle}>Apagar transações</div>
-              <div className={styles.actionDesc}>
-                Remove todo o histórico de transações, pagamentos e cobranças de fiado. Produtos e estoque são mantidos.
-              </div>
+        <div className={styles.dangerAction}>
+          <div className={styles.dangerText}>
+            <div className={styles.actionTitle}>Apagar transações</div>
+            <div className={styles.desc}>
+              Remove todo o histórico de transações, pagamentos e cobranças
+              de fiado. Produtos e estoque são mantidos.
             </div>
-            <button className={styles.btnDanger} onClick={() => setResetMode("transactions")} disabled={busy !== null}>
-              Apagar transações
-            </button>
           </div>
-          <div className={styles.dangerDivider} />
-          <div className={styles.dangerAction}>
-            <div>
-              <div className={styles.actionTitle}>Apagar produtos</div>
-              <div className={styles.actionDesc}>
-                Remove todo o catálogo de produtos. As transações são mantidas.
-              </div>
+          <button
+            type="button"
+            className="fm-btn fm-btn-danger"
+            onClick={() => setResetMode("transactions")}
+            disabled={busy !== null}
+          >
+            Apagar transações
+          </button>
+        </div>
+        <div className={styles.dangerAction}>
+          <div className={styles.dangerText}>
+            <div className={styles.actionTitle}>Apagar produtos</div>
+            <div className={styles.desc}>
+              Remove todo o catálogo de produtos. As transações são mantidas.
             </div>
-            <button className={styles.btnDanger} onClick={() => setResetMode("products")} disabled={busy !== null}>
-              Apagar produtos
-            </button>
           </div>
-          <div className={styles.dangerDivider} />
-          <div className={styles.dangerAction}>
-            <div>
-              <div className={styles.actionTitle}>Resetar sistema completo</div>
-              <div className={styles.actionDesc}>
-                Apaga TODOS os dados da conta: transações, produtos, clientes, categorias, fiado e configurações.
-              </div>
+          <button
+            type="button"
+            className="fm-btn fm-btn-danger"
+            onClick={() => setResetMode("products")}
+            disabled={busy !== null}
+          >
+            Apagar produtos
+          </button>
+        </div>
+        <div className={styles.dangerAction}>
+          <div className={styles.dangerText}>
+            <div className={styles.actionTitle}>Resetar sistema completo</div>
+            <div className={styles.desc}>
+              Apaga TODOS os dados da conta: transações, produtos, clientes,
+              categorias, fiado e configurações.
             </div>
-            <button className={`${styles.btnDanger} ${styles.btnDangerFull}`} onClick={() => setResetMode("all")} disabled={busy !== null}>
-              Resetar tudo
-            </button>
           </div>
+          <button
+            type="button"
+            className="fm-btn fm-btn-danger"
+            onClick={() => setResetMode("all")}
+            disabled={busy !== null}
+          >
+            Resetar tudo
+          </button>
         </div>
 
         {resetMode && (
-          <div className={styles.importConfirm} role="alertdialog" aria-labelledby="reset-title">
-            <p id="reset-title" className={styles.importTitle}>
+          <div
+            className={styles.confirmBox}
+            role="alertdialog"
+            aria-labelledby="reset-title"
+          >
+            <p id="reset-title" className={styles.confirmTitle}>
               {RESET_LABELS[resetMode]}?
             </p>
-            <p className={styles.backupDesc}>
+            <p className={styles.desc}>
               Um backup completo será baixado antes. Para confirmar, digite{" "}
               <strong>APAGAR</strong> e informe sua senha.
             </p>
             <div className={styles.confirmFields}>
-              <div className={styles.field}>
-                <label className={styles.fieldLabel} htmlFor="reset-confirm-text">Digite APAGAR</label>
+              <div>
+                <label className="fm-field-label" htmlFor="reset-confirm-text">
+                  Digite APAGAR
+                </label>
                 <input
                   id="reset-confirm-text"
-                  className={styles.input}
                   value={confirmText}
                   onChange={(e) => setConfirmText(e.target.value)}
                   autoComplete="off"
                 />
               </div>
-              <div className={styles.field}>
-                <label className={styles.fieldLabel} htmlFor="reset-confirm-password">Sua senha</label>
+              <div>
+                <label className="fm-field-label" htmlFor="reset-confirm-password">
+                  Sua senha
+                </label>
                 <input
                   id="reset-confirm-password"
-                  className={styles.input}
                   type="password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
@@ -347,16 +409,22 @@ export const SystemResetSettings: React.FC = () => {
                 />
               </div>
             </div>
-            <div className={styles.backupActions}>
+            <div className="fm-actions">
               <button
-                className={styles.btnDanger}
+                type="button"
+                className="fm-btn fm-btn-danger"
                 onClick={handleReset}
-                disabled={busy !== null || confirmText.trim().toUpperCase() !== "APAGAR" || !confirmPassword}
+                disabled={
+                  busy !== null ||
+                  confirmText.trim().toUpperCase() !== "APAGAR" ||
+                  !confirmPassword
+                }
               >
                 {busy === "reset" ? "Apagando…" : "Confirmar exclusão"}
               </button>
               <button
-                className={styles.btnSecondary}
+                type="button"
+                className="fm-btn fm-btn-secondary"
                 onClick={() => {
                   setResetMode(null);
                   setConfirmText("");
@@ -369,7 +437,7 @@ export const SystemResetSettings: React.FC = () => {
             </div>
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 };

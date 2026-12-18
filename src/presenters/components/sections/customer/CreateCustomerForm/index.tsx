@@ -3,7 +3,6 @@ import { errorMessage } from "../../../../../utils/errorMessage";
 import { useCustomer } from "../../../../contexts/CustomerContext";
 import { Customer } from "../../../../../domain/entities/Customer";
 import { IoClose } from "react-icons/io5";
-import { FaUserPlus } from "react-icons/fa6";
 import styles from "./createCustomerForm.module.css";
 
 interface Props {
@@ -75,68 +74,94 @@ export const CreateCustomerForm: React.FC<Props> = ({
   return (
     <div className={styles.container}>
       <div className={styles.header}>
-        <div className={styles.headerLeft}>
-          <div className={styles.headerIcon}>
-            <FaUserPlus />
+        <div>
+          <div className={styles.title}>
+            {isEditing ? "Editar Cliente" : "Novo Cliente Fiado"}
           </div>
-          <div>
-            <div className={styles.title}>{isEditing ? "Editar Cliente" : "Novo Cliente Fiado"}</div>
-            <div className={styles.sub}>{isEditing ? "Atualize as informações" : "Cadastre um cliente para fiado"}</div>
+          <div className={styles.sub}>
+            {isEditing
+              ? "Atualize as informações"
+              : "Cadastre um cliente para fiado"}
           </div>
         </div>
-        <button className={styles.closeBtn} onClick={onClose}>
-          <IoClose />
+        <button
+          type="button"
+          className={styles.closeBtn}
+          onClick={onClose}
+          aria-label="Fechar"
+        >
+          <IoClose aria-hidden />
         </button>
       </div>
 
       <form onSubmit={handleSubmit} className={styles.form}>
-        <div className={styles.section}>
-          <div className={styles.sectionTitle}>Informações do cliente</div>
-
-          <div className={styles.formGroup}>
-            <label className={styles.label}>Nome *</label>
-            <input
-              className={styles.input}
-              type="text"
-              placeholder="Nome completo do cliente"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              autoFocus
-            />
-          </div>
-
-          <div className={styles.formGroup}>
-            <label className={styles.label}>Telefone (opcional)</label>
-            <input
-              className={styles.input}
-              type="tel"
-              placeholder="(00) 00000-0000"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-            />
-          </div>
-
-          <div className={styles.formGroup}>
-            <label className={styles.label}>Observações (opcional)</label>
-            <textarea
-              className={styles.textarea}
-              placeholder="Anotações sobre o cliente..."
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              rows={3}
-            />
-          </div>
+        <div>
+          <label className="fm-field-label" htmlFor="customer-name">
+            Nome *
+          </label>
+          <input
+            id="customer-name"
+            type="text"
+            placeholder="Nome completo do cliente"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+            autoFocus
+          />
         </div>
 
-        {error && <div className={styles.error}>{error}</div>}
+        <div>
+          <label className="fm-field-label" htmlFor="customer-phone">
+            Telefone (opcional)
+          </label>
+          <input
+            id="customer-phone"
+            type="tel"
+            inputMode="tel"
+            placeholder="(00) 00000-0000"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+          />
+        </div>
 
-        <div className={styles.actions}>
-          <button type="button" className={styles.btnCancel} onClick={onClose}>
+        <div>
+          <label className="fm-field-label" htmlFor="customer-notes">
+            Observações (opcional)
+          </label>
+          <textarea
+            id="customer-notes"
+            placeholder="Anotações sobre o cliente..."
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            rows={3}
+          />
+        </div>
+
+        {error && (
+          <p className="fm-feedback fm-feedback-error" role="alert">
+            {error}
+          </p>
+        )}
+
+        <div className="fm-actions">
+          <button
+            type="button"
+            className="fm-btn fm-btn-ghost"
+            onClick={onClose}
+            disabled={loading}
+          >
             Cancelar
           </button>
-          <button type="submit" className={styles.btnSubmit} disabled={loading}>
-            {loading ? "Salvando…" : isEditing ? "Atualizar" : "Cadastrar Cliente"}
+          <button
+            type="submit"
+            className="fm-btn fm-btn-primary"
+            disabled={loading}
+          >
+            {loading
+              ? "Salvando…"
+              : isEditing
+                ? "Atualizar"
+                : "Cadastrar Cliente"}
           </button>
         </div>
       </form>

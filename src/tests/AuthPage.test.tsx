@@ -68,20 +68,21 @@ describe("AuthPage", () => {
     expect(await screen.findByText(/Se existir uma conta/)).toBeInTheDocument();
   });
 
-  it("cadastro exige senhas iguais", async () => {
+  it("não oferece cadastro (cadastros desativados em produção)", () => {
     render(<AuthPage />);
-    fireEvent.click(screen.getByRole("tab", { name: "Criar conta" }));
-    fireEvent.change(screen.getByLabelText("E-mail"), {
-      target: { value: "loja@exemplo.com" },
-    });
-    fireEvent.change(screen.getByLabelText("Senha"), {
-      target: { value: "senha123" },
-    });
-    fireEvent.change(screen.getByLabelText("Confirmar senha"), {
-      target: { value: "outra123" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Criar conta e entrar" }));
-    expect(await screen.findByText(/senhas não conferem/)).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Criar conta" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Criar conta")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Entrar" })).toBeInTheDocument();
     expect(authMock.signUp).not.toHaveBeenCalled();
+  });
+
+  it("mostrar/ocultar senha alterna a visibilidade", () => {
+    render(<AuthPage />);
+    const password = screen.getByLabelText("Senha");
+    expect(password).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "Mostrar senha" }));
+    expect(password).toHaveAttribute("type", "text");
+    fireEvent.click(screen.getByRole("button", { name: "Ocultar senha" }));
+    expect(password).toHaveAttribute("type", "password");
   });
 });

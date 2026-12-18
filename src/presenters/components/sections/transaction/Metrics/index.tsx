@@ -1,4 +1,5 @@
 // src/presenters/components/sections/transaction/Metrics/index.tsx
+// Métricas do topo de Transações: Entradas, Saídas, Saldo e Fiado pendente.
 import { useMemo, useState } from "react";
 import { Transaction } from "../../../../../domain/entities/Transaction";
 import type { CivilPeriod } from "../../../../../domain/civilDate";
@@ -8,7 +9,6 @@ import { formatCurrency } from "../../../../../utils/formatCurrency";
 import styles from "./metrics.module.css";
 
 interface MetricsProps {
-  /** Mantido por compatibilidade; o cálculo usa `transactions` + período. */
   filteredTransactions?: Transaction[];
   transactions: Transaction[];
   period?: CivilPeriod;
@@ -30,54 +30,35 @@ export default function Metrics({
 
   const cards = [
     {
-      id: "accrual",
-      label: "Vendido (competência)",
-      valueCents: summary.accrualRevenueCents,
-      variant: "green",
-      icon: (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6" />
-        </svg>
-      ),
-      details: [
-        { label: "Produtos (sem acréscimo)", valueCents: summary.productAccrualBaseCents },
-        { label: "Serviços", valueCents: summary.serviceAccrualCents },
-        { label: "Acréscimo de fiado", valueCents: summary.creditMarkupCents },
-      ],
-    },
-    {
-      id: "cash",
-      label: "Entrou em caixa",
+      id: "inflow",
+      label: "Entradas",
       valueCents: summary.cashInflowCents,
-      variant: "green",
-      icon: (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <rect x="2" y="6" width="20" height="12" rx="2" />
-          <circle cx="12" cy="12" r="2" />
-          <path d="M6 12h.01M18 12h.01" />
-        </svg>
-      ),
+      tone: "green" as const,
       details: [
         { label: "Vendas recebidas", valueCents: summary.cashSalesCents },
         { label: "Serviços recebidos", valueCents: summary.cashServicesCents },
         { label: "Fiado recebido no período", valueCents: summary.cashCreditReceivedCents },
-        { label: "Aportes (capital, fora da receita)", valueCents: summary.capitalContributionsCents },
+        { label: "Vendido no período (mesmo sem receber)", valueCents: summary.accrualRevenueCents },
+      ],
+    },
+    {
+      id: "outflow",
+      label: "Saídas",
+      valueCents: summary.cashOutflowCents,
+      tone: "red" as const,
+      sign: "− ",
+      details: [
+        { label: "Compras e pagamentos", valueCents: summary.cashOutflowCents },
       ],
     },
     {
       id: "balance",
-      label: "Saldo de caixa do período",
+      label: "Saldo do período",
       valueCents: summary.cashBalanceCents,
-      variant: summary.cashBalanceCents >= 0 ? "green" : "red",
-      icon: (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
-          <polyline points="16 7 22 7 22 13" />
-        </svg>
-      ),
+      tone: "neutral" as const,
       details: [
         { label: "Entradas de caixa", valueCents: summary.cashInflowCents },
-        { label: "Aportes", valueCents: summary.capitalContributionsCents },
+        { label: "Aportes (capital)", valueCents: summary.capitalContributionsCents },
         { label: "Saídas (compras e pagamentos)", valueCents: -summary.cashOutflowCents },
       ],
     },
@@ -85,67 +66,70 @@ export default function Metrics({
       id: "credit",
       label: "Fiado pendente",
       valueCents: summary.receivableCents,
-      variant: "amber",
+      tone: "amber" as const,
       clickable: true,
-      icon: (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-          <circle cx="9" cy="7" r="4" />
-          <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
-        </svg>
-      ),
       details: [],
     },
   ];
 
   return (
     <div className={styles.grid}>
-      {cards.map((card) => (
-        <div
-          key={card.id}
-          className={`${styles.card} ${styles[card.variant]} ${
-            card.clickable ? styles.clickable : ""
-          }`}
-          onClick={() => {
-            if (card.clickable && onCreditClick) {
-              onCreditClick();
-              return;
-            }
-            setExpanded(expanded === card.id ? null : card.id);
-          }}
-        >
-          <div className={styles.cardTop}>
-            <div className={styles.label}>{card.label}</div>
-            <div className={styles.iconBg}>{card.icon}</div>
-          </div>
-          <div className={`${styles.value} ${styles[card.variant]}`}>
-            {formatCurrency(card.valueCents)}
-          </div>
-          {card.details.length > 0 && (
-            <div
-              className={`${styles.details} ${
-                expanded === card.id ? styles.open : ""
+      {cards.map((card) => {
+        const isOpen = expanded === card.id;
+        const head = (
+          <>
+            <span className={styles.label}>{card.label}</span>
+            <span
+              className={`${styles.value} ${
+                card.tone === "green"
+                  ? styles.green
+                  : card.tone === "red"
+                    ? styles.red
+                    : card.tone === "amber"
+                      ? styles.amber
+                      : ""
               }`}
             >
-              {card.details.map((d) => (
-                <div key={d.label} className={styles.detailRow}>
-                  <span className={styles.detailLabel}>{d.label}</span>
-                  <span
-                    className={`${styles.detailValue} ${
-                      d.valueCents < 0 ? styles.red : ""
-                    }`}
-                  >
-                    {formatCurrency(Math.abs(d.valueCents))}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-          {card.clickable && (
-            <div className={styles.clickHint}>Ver detalhes →</div>
-          )}
-        </div>
-      ))}
+              {card.sign ?? ""}
+              {formatCurrency(card.valueCents)}
+            </span>
+            {card.clickable && <span className={styles.hint}>Ver fiados</span>}
+            {!card.clickable && card.details.length > 0 && (
+              <span className={styles.hint}>{isOpen ? "Ocultar detalhes" : "Ver detalhes"}</span>
+            )}
+          </>
+        );
+        return (
+          <div key={card.id} className={styles.card}>
+            <button
+              type="button"
+              className={styles.cardHead}
+              aria-expanded={card.clickable ? undefined : isOpen}
+              onClick={() => {
+                if (card.clickable && onCreditClick) {
+                  onCreditClick();
+                  return;
+                }
+                setExpanded(isOpen ? null : card.id);
+              }}
+            >
+              {head}
+            </button>
+            {isOpen && card.details.length > 0 && (
+              <div className={styles.details}>
+                {card.details.map((d) => (
+                  <div key={d.label} className="fm-kv">
+                    <span className="fm-kv-label">{d.label}</span>
+                    <span className={`fm-kv-value ${d.valueCents < 0 ? styles.red : ""}`}>
+                      {formatCurrency(d.valueCents)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

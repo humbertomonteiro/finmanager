@@ -1,4 +1,6 @@
 // src/presenters/components/sections/transaction/TransactionDetails/index.tsx
+// Detalhe da transação: modal no desktop, folha inferior no celular,
+// com ações sempre visíveis no rodapé.
 import React, { useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import {
@@ -33,16 +35,16 @@ interface TransactionDetailsProps {
 }
 
 function getTypeConfig(type: string) {
-  const map: Record<string, { label: string; variant: string }> = {
-    sale: { label: "Venda", variant: "sale" },
-    credit_sale: { label: "Fiado", variant: "credit" },
-    credit_service: { label: "Serviço Fiado", variant: "credit" },
-    purchase: { label: "Compra", variant: "purchase" },
-    payment: { label: "Pagamento", variant: "payment" },
-    aporte: { label: "Aporte", variant: "aporte" },
-    service: { label: "Serviço", variant: "service" },
+  const map: Record<string, { label: string; pill: string }> = {
+    sale: { label: "Venda", pill: "fm-pill-green" },
+    credit_sale: { label: "Fiado", pill: "fm-pill-amber" },
+    credit_service: { label: "Serviço Fiado", pill: "fm-pill-amber" },
+    purchase: { label: "Compra", pill: "fm-pill-neutral" },
+    payment: { label: "Pagamento", pill: "fm-pill-neutral" },
+    aporte: { label: "Aporte", pill: "fm-pill-accent" },
+    service: { label: "Serviço", pill: "fm-pill-purple" },
   };
-  return map[type] ?? { label: type, variant: "default" };
+  return map[type] ?? { label: type, pill: "fm-pill-neutral" };
 }
 
 export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
@@ -59,8 +61,6 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
   const [correctionModal, setCorrectionModal] =
     useState<CorrectionModalRequest | null>(null);
   const cfg = getTypeConfig(transaction.type);
-
-  const fmtDate = (civil?: string) => formatCivilDate(civil);
 
   const handleDelete = async () => {
     if (isLocked(transaction.dateCivil)) {
@@ -116,6 +116,12 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
     )?.phone
   );
 
+  const description =
+    transaction.description?.trim() ||
+    (transaction.items.length > 0
+      ? transaction.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")
+      : cfg.label);
+
   return (
     <div
       className={styles.overlay}
@@ -123,25 +129,20 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={styles.modal}>
+      <div className={`${styles.modal} sheetUp`} role="dialog" aria-modal="true" aria-label="Detalhes da transação">
         {/* Header */}
         <div className={styles.header}>
           <div className={styles.headerLeft}>
-            <div className={`${styles.typeBadge} ${styles[cfg.variant]}`}>
-              {cfg.label}
-            </div>
-            {(transaction.type === "credit_sale" ||
-              transaction.type === "credit_service") && (
+            <span className={`fm-pill fm-pill-lg ${cfg.pill}`}>{cfg.label}</span>
+            {transaction.isCredit && (
               <span
-                className={`${styles.statusBadge} ${
-                  isPending ? styles.statusPending : styles.statusPaid
-                }`}
+                className={`fm-pill fm-pill-lg ${isPending ? "fm-pill-amber" : "fm-pill-green"}`}
               >
                 {isPending
                   ? transaction.paidAmountCents > 0
-                    ? "⏳ Parcial"
-                    : "⏳ Pendente"
-                  : "✓ Pago"}
+                    ? "Parcial"
+                    : "Pendente"
+                  : "Pago"}
               </span>
             )}
           </div>
@@ -154,152 +155,139 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
           </button>
         </div>
 
-        {/* Amount hero */}
-        <div className={styles.amountHero}>
-          <div
-            className={`${styles.amountValue} ${
-              isPending ? styles.amountPending : ""
-            }`}
-          >
-            {formatCurrency(transaction.valueCents)}
-          </div>
-          {(transaction.discountCents ?? 0) > 0 && (
-            <div className={styles.amountDiscount}>
-              Desconto de {formatCurrency(transaction.discountCents || 0)} aplicado
-            </div>
-          )}
-          {transaction.isCredit && transaction.markupCents > 0 && (
-            <div className={styles.amountDiscount}>
-              Base {formatCurrency(transaction.baseValueCents)} + acréscimo de fiado{" "}
-              {formatCurrency(transaction.markupCents)}
-            </div>
-          )}
-        </div>
-
-        {/* Details */}
         <div className={styles.body}>
+          {/* Descrição em largura total, no topo do detalhe */}
+          <div className={styles.description}>{description}</div>
+
+          {/* Valor em destaque */}
+          <div className={styles.amountHero}>
+            <div
+              className={`${styles.amountValue} ${isPending ? styles.amountPending : ""}`}
+            >
+              {formatCurrency(transaction.valueCents)}
+            </div>
+            {(transaction.discountCents ?? 0) > 0 && (
+              <div className={styles.amountNote}>
+                Desconto de {formatCurrency(transaction.discountCents || 0)} aplicado
+              </div>
+            )}
+            {transaction.isCredit && transaction.markupCents > 0 && (
+              <div className={styles.amountNote}>
+                Base {formatCurrency(transaction.baseValueCents)} + acréscimo de fiado{" "}
+                {formatCurrency(transaction.markupCents)}
+              </div>
+            )}
+          </div>
+
           {transaction.customerName && (
             <div className={styles.customerRow}>
               <div className={styles.customerAvatar}>
                 {transaction.customerName.slice(0, 2).toUpperCase()}
               </div>
               <div>
-                <div className={styles.customerName}>
-                  {transaction.customerName}
-                </div>
-                <div className={styles.customerLabel}>
-                  Cliente — venda fiado
-                </div>
+                <div className={styles.customerName}>{transaction.customerName}</div>
+                <div className={styles.customerLabel}>Cliente</div>
               </div>
             </div>
           )}
 
-          <div className={styles.rows}>
-            <div className={styles.row}>
-              <span className={styles.rowKey}>Data</span>
-              <span className={styles.rowVal}>{fmtDate(transaction.dateCivil)}</span>
+          <div className="fm-pairs">
+            <div>
+              <div className="fm-pair-label">Data</div>
+              <div className="fm-pair-value">{formatCivilDate(transaction.dateCivil)}</div>
             </div>
-            <div className={styles.row}>
-              <span className={styles.rowKey}>Forma de pagamento</span>
-              <span className={styles.rowVal}>
+            <div>
+              <div className="fm-pair-label">Forma de pagamento</div>
+              <div className="fm-pair-value">
                 {PAYMENT_METHOD_LABELS[transaction.paymentMethod]}
-              </span>
+              </div>
             </div>
             {transaction.serviceCostCents !== undefined && (
-              <div className={styles.row}>
-                <span className={styles.rowKey}>Custo do serviço</span>
-                <span className={styles.rowVal}>
+              <div>
+                <div className="fm-pair-label">Custo do serviço</div>
+                <div className="fm-pair-value">
                   {formatCurrency(transaction.serviceCostCents)}
-                </span>
-              </div>
-            )}
-            {transaction.description && (
-              <div className={styles.row}>
-                <span className={styles.rowKey}>Descrição</span>
-                <span className={styles.rowVal}>{transaction.description}</span>
+                </div>
               </div>
             )}
             {transaction.isCredit && (
               <>
-                <div className={styles.row}>
-                  <span className={styles.rowKey}>Vencimento</span>
-                  <span className={styles.rowVal}>
-                    {fmtDate(transaction.dueDateCivil)}
-                  </span>
+                <div>
+                  <div className="fm-pair-label">Vencimento</div>
+                  <div className="fm-pair-value">
+                    {formatCivilDate(transaction.dueDateCivil)}
+                  </div>
                 </div>
-                <div className={styles.row}>
-                  <span className={styles.rowKey}>Já recebido</span>
-                  <span className={styles.rowVal}>
+                <div>
+                  <div className="fm-pair-label">Já recebido</div>
+                  <div className="fm-pair-value">
                     {formatCurrency(transaction.paidAmountCents)}
-                  </span>
+                  </div>
                 </div>
-                <div className={styles.row}>
-                  <span className={styles.rowKey}>Restante</span>
-                  <span className={styles.rowVal}>
+                <div>
+                  <div className="fm-pair-label">Restante</div>
+                  <div className="fm-pair-value">
                     {formatCurrency(transaction.remainingCents)}
-                  </span>
+                  </div>
                 </div>
                 {transaction.lastPaymentAtCivil && (
-                  <div className={styles.row}>
-                    <span className={styles.rowKey}>Último pagamento</span>
-                    <span className={styles.rowVal}>
-                      {fmtDate(transaction.lastPaymentAtCivil)}
-                    </span>
+                  <div>
+                    <div className="fm-pair-label">Último pagamento</div>
+                    <div className="fm-pair-value">
+                      {formatCivilDate(transaction.lastPaymentAtCivil)}
+                    </div>
                   </div>
                 )}
               </>
             )}
             {transaction.isPaid && transaction.paidAtCivil && (
-              <div className={styles.row}>
-                <span className={styles.rowKey}>Pago em</span>
-                <span className={styles.rowVal}>
-                  {fmtDate(transaction.paidAtCivil)}
-                </span>
+              <div>
+                <div className="fm-pair-label">Pago em</div>
+                <div className="fm-pair-value">
+                  {formatCivilDate(transaction.paidAtCivil)}
+                </div>
               </div>
             )}
           </div>
 
-          {/* Items */}
+          {/* Itens */}
           {transaction.items && transaction.items.length > 0 && (
             <div className={styles.itemsSection}>
               <div className={styles.itemsTitle}>
                 {transaction.items.length}{" "}
                 {transaction.items.length === 1 ? "item" : "itens"}
               </div>
-              <div className={styles.itemsList}>
-                {transaction.items.map((item, i) => (
-                  <div key={i} className={styles.itemRow}>
-                    <div className={styles.itemInfo}>
-                      <span className={styles.itemName}>{item.name}</span>
-                      <span className={styles.itemQty}>× {item.quantity}</span>
-                    </div>
-                    <span className={styles.itemTotal}>
-                      {formatCurrency(item.unitPriceCents * item.quantity)}
-                    </span>
-                  </div>
-                ))}
-              </div>
+              {transaction.items.map((item, i) => (
+                <div key={i} className="fm-kv">
+                  <span className="fm-kv-label">
+                    {item.name} × {item.quantity}
+                  </span>
+                  <span className="fm-kv-value">
+                    {formatCurrency(item.unitPriceCents * item.quantity)}
+                  </span>
+                </div>
+              ))}
             </div>
           )}
         </div>
 
-        {/* Footer actions */}
+        {/* Ações sempre visíveis */}
         <div className={styles.footer}>
           {isPending && (
             <button
-              className={styles.btnPay}
+              className="fm-btn fm-btn-primary"
               onClick={() => {
                 onClose();
                 handleActiveView("credit-sales");
               }}
             >
-              Registrar pagamento nos Fiados
+              Receber nos Fiados
             </button>
           )}
           {showReceipt && (
             <>
               <button
-                className={styles.btnEdit}
+                className="fm-btn fm-btn-secondary"
                 onClick={handleReceiptImage}
                 disabled={receiptBusy}
               >
@@ -307,7 +295,7 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
               </button>
               {customerPhone && (
                 <a
-                  className={styles.btnEdit}
+                  className="fm-btn fm-btn-whats-outline"
                   href={buildWhatsAppUrl(
                     customerPhone,
                     buildReceiptText(saleReceiptData(transaction, settings.shopName))
@@ -321,7 +309,7 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
             </>
           )}
           <button
-            className={styles.btnEdit}
+            className="fm-btn fm-btn-secondary"
             onClick={() => {
               onClose();
               handleActiveView("new-transaction", transaction);
@@ -330,11 +318,11 @@ export const TransactionDetails: React.FC<TransactionDetailsProps> = ({
             <MdEdit /> Editar
           </button>
           <button
-            className={styles.btnDelete}
+            className="fm-btn fm-btn-danger-text"
             onClick={handleDelete}
             disabled={loading}
           >
-            <MdDelete /> {loading ? "…" : "Excluir"}
+            <MdDelete /> {loading ? "Excluindo…" : "Excluir"}
           </button>
         </div>
       </div>

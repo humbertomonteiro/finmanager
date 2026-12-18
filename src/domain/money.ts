@@ -107,12 +107,15 @@ export function tryParseMoneyToCents(input: string): number | null {
 
 export function formatMoneyCents(cents: number): string {
   if (!Number.isFinite(cents)) return "R$ 0,00";
-  return new Intl.NumberFormat("pt-BR", {
+  const truncated = Math.trunc(cents);
+  const formatted = new Intl.NumberFormat("pt-BR", {
     style: "currency",
     currency: "BRL",
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(Math.trunc(cents) / 100);
+  }).format(Math.abs(truncated) / 100);
+  // Negativo padronizado em todo o app: "− R$ x" (U+2212 + espaço).
+  return truncated < 0 ? `− ${formatted}` : formatted;
 }
 
 /** Formata centavos para preencher um campo de texto: 123456 -> "1.234,56". */

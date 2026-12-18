@@ -1,6 +1,10 @@
+// src/presenters/components/sections/closing/CashClosingList/index.tsx
+// Fechamento de caixa: esperado primeiro, contagem depois, diferença ao
+// vivo; dias pendentes como lista de tarefas com o esperado de cada dia.
 import React, { useMemo, useState } from "react";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
+import { formatCount } from "../../../../../utils/formatNumber";
 import { useClosing } from "../../../../contexts/ClosingContext";
 import { useTransaction } from "../../../../contexts/TransactionContext";
 import { useOrders } from "../../../../contexts/OrderContext";
@@ -30,6 +34,7 @@ import {
   CorrectionReasonModal,
   type CorrectionModalRequest,
 } from "../CorrectionReason";
+import { EmptyState } from "../../../shared/EmptyState";
 import styles from "../cashClosing.module.css";
 
 const TYPE_LABELS: Record<string, string> = {
@@ -62,10 +67,10 @@ function formatMoment(iso: string): string {
   }).format(date);
 }
 
-function differenceBadge(closing: CashClosing): React.ReactNode {
+function differencePill(closing: CashClosing): React.ReactNode {
   const ok = closing.differenceCents === 0;
   return (
-    <span className={`${styles.badge} ${ok ? styles.badgeOk : styles.badgeBad}`}>
+    <span className={`fm-pill ${ok ? "fm-pill-green" : "fm-pill-red"}`}>
       {differenceLabel(closing.differenceCents)}
     </span>
   );
@@ -121,6 +126,14 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
   const unclosedDays = useMemo(
     () => unclosedEntryDates(entries, closings, today),
     [entries, closings, today]
+  );
+  const unclosedSummaries = useMemo(
+    () =>
+      unclosedDays.map((date) => ({
+        date,
+        expectedCashCents: computeDaySummary(date, entries).expectedCashCents,
+      })),
+    [unclosedDays, entries]
   );
   const selected = closings.find((c) => c.id === selectedId) ?? null;
 
@@ -190,16 +203,16 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
       <div className={styles.container}>
         <div className={styles.pageHeader}>
           <div>
-            <h1 className={styles.pageTitle}>
+            <h2 className={styles.pageTitle}>
               Fechamento de {formatCivilDate(selected.dateCivil)}
-            </h1>
+            </h2>
             <p className={styles.pageSub}>
               Fechado em {formatMoment(selected.closedAt)}
             </p>
           </div>
           <button
             type="button"
-            className={styles.btnSecondary}
+            className="fm-btn fm-btn-secondary"
             onClick={() => setSelectedId(null)}
           >
             Voltar
@@ -208,20 +221,17 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
 
         {feedback && (
           <p
-            className={`${styles.feedback} ${
-              feedback.ok ? styles.feedbackOk : styles.feedbackError
-            }`}
+            className={`fm-feedback ${feedback.ok ? "fm-feedback-ok" : "fm-feedback-error"}`}
+            role="status"
           >
             {feedback.message}
           </p>
         )}
 
         <div className={styles.badgeRow}>
-          {differenceBadge(selected)}
+          {differencePill(selected)}
           {selected.corrected && (
-            <span className={`${styles.badge} ${styles.badgeCorrected}`}>
-              Corrigido
-            </span>
+            <span className="fm-pill fm-pill-purple">Corrigido</span>
           )}
         </div>
 
@@ -248,36 +258,30 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
               {differenceLabel(selected.differenceCents)}
             </div>
           </div>
-          <div className={styles.detailItem}>
-            <div className={styles.detailLabel}>Líquido do dia</div>
-            <div className={styles.detailValue}>
-              {formatCurrency(selected.totals.netCents)}
-            </div>
-          </div>
         </div>
 
         {selected.note && (
-          <div className={styles.card}>
-            <h2 className={styles.cardTitle}>Observação do fechamento</h2>
-            <p className={styles.hint}>{selected.note}</p>
+          <div className="fm-card">
+            <h3 className="fm-section-title">Observação do fechamento</h3>
+            <p className={styles.noteText}>{selected.note}</p>
           </div>
         )}
 
-        <div className={styles.card}>
-          <h2 className={styles.cardTitle}>Resumo do dia</h2>
+        <div className="fm-card">
+          <h3 className="fm-section-title">Resumo do dia</h3>
           <DaySummaryView totals={selected.totals} />
         </div>
 
-        <div className={styles.card}>
-          <h2 className={styles.cardTitle}>Corrigir este dia fechado</h2>
-          <p className={styles.cardSub}>
+        <div className="fm-card">
+          <h3 className="fm-section-title">Corrigir este dia fechado</h3>
+          <p className="fm-hint">
             Dia fechado só muda com motivo registrado. A correção entra no
             histórico abaixo e os totais são recalculados.
           </p>
-          <div className={styles.actions}>
+          <div className="fm-actions">
             <button
               type="button"
-              className={styles.btnPrimary}
+              className="fm-btn fm-btn-primary"
               onClick={() =>
                 setModal({
                   title: "Lançar correção neste dia",
@@ -293,7 +297,7 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
             </button>
             <button
               type="button"
-              className={styles.btnSecondary}
+              className="fm-btn fm-btn-secondary"
               onClick={() => setCountedModal(selected)}
             >
               Corrigir contagem
@@ -301,23 +305,23 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
           </div>
         </div>
 
-        <div className={styles.card}>
-          <h2 className={styles.cardTitle}>Lançamentos do dia</h2>
-          <p className={styles.cardSub}>
+        <div className="fm-card">
+          <h3 className="fm-section-title">Lançamentos do dia</h3>
+          <p className="fm-hint">
             Editar ou excluir qualquer um deles é uma correção com motivo.
           </p>
           {dayEntries.transactions.length === 0 &&
             dayEntries.creditPayments.length === 0 &&
             dayEntries.orderPayments.length === 0 && (
-              <p className={styles.hint}>Nenhum lançamento neste dia.</p>
+              <p className="fm-hint">Nenhum lançamento neste dia.</p>
             )}
           {dayEntries.transactions.map((tx) => (
             <div key={tx.id} className={styles.entryRow}>
-              <div>
-                <div className={styles.entryMain}>
+              <div className="fm-row-main">
+                <div className="fm-row-title">
                   {TYPE_LABELS[tx.type] ?? tx.type} — {entryDescription(tx)}
                 </div>
-                <div className={styles.entryMeta}>
+                <div className="fm-row-meta">
                   {tx.customerName ? `${tx.customerName} · ` : ""}
                   {PAYMENT_METHOD_LABELS[tx.paymentMethod]}
                   {tx.isCredit && tx.remainingCents > 0
@@ -325,13 +329,11 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
                     : ""}
                 </div>
               </div>
-              <div className={styles.actions}>
-                <span className={styles.entryValue}>
-                  {formatCurrency(tx.valueCents)}
-                </span>
+              <div className="fm-actions">
+                <span className="fm-row-value">{formatCurrency(tx.valueCents)}</span>
                 <button
                   type="button"
-                  className={styles.btnGhost}
+                  className="fm-btn fm-btn-secondary fm-btn-sm"
                   onClick={() =>
                     setModal({
                       title: "Editar lançamento de dia fechado",
@@ -347,7 +349,7 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
                 </button>
                 <button
                   type="button"
-                  className={styles.btnGhostDanger}
+                  className="fm-btn fm-btn-danger-text fm-btn-sm"
                   onClick={() =>
                     setModal({
                       title: "Excluir lançamento de dia fechado",
@@ -369,23 +371,21 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
           ))}
           {dayEntries.creditPayments.map((payment) => (
             <div key={payment.id} className={styles.entryRow}>
-              <div>
-                <div className={styles.entryMain}>
+              <div className="fm-row-main">
+                <div className="fm-row-title">
                   Fiado recebido — {payment.customerName}
                 </div>
-                <div className={styles.entryMeta}>
+                <div className="fm-row-meta">
                   {PAYMENT_METHOD_LABELS[payment.paymentMethod]}
                   {payment.isActive ? "" : " · desfeito"}
                 </div>
               </div>
-              <div className={styles.actions}>
-                <span className={styles.entryValue}>
-                  {formatCurrency(payment.amountCents)}
-                </span>
+              <div className="fm-actions">
+                <span className="fm-row-value">{formatCurrency(payment.amountCents)}</span>
                 {payment.isActive && (
                   <button
                     type="button"
-                    className={styles.btnGhostDanger}
+                    className="fm-btn fm-btn-danger-text fm-btn-sm"
                     onClick={() =>
                       setModal({
                         title: "Desfazer pagamento de dia fechado",
@@ -408,25 +408,23 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
           ))}
           {dayEntries.orderPayments.map((payment) => (
             <div key={payment.id} className={styles.entryRow}>
-              <div>
-                <div className={styles.entryMain}>
+              <div className="fm-row-main">
+                <div className="fm-row-title">
                   Pedido {payment.isDeposit ? "(sinal)" : "(saldo)"} —{" "}
                   {payment.orderTitle}
                 </div>
-                <div className={styles.entryMeta}>
+                <div className="fm-row-meta">
                   {payment.customerName} ·{" "}
                   {PAYMENT_METHOD_LABELS[payment.paymentMethod]}
                   {payment.isActive ? "" : " · desfeito"}
                 </div>
               </div>
-              <div className={styles.actions}>
-                <span className={styles.entryValue}>
-                  {formatCurrency(payment.amountCents)}
-                </span>
+              <div className="fm-actions">
+                <span className="fm-row-value">{formatCurrency(payment.amountCents)}</span>
                 {payment.isActive && (
                   <button
                     type="button"
-                    className={styles.btnGhostDanger}
+                    className="fm-btn fm-btn-danger-text fm-btn-sm"
                     onClick={() =>
                       setModal({
                         title: "Desfazer pagamento de dia fechado",
@@ -449,10 +447,10 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
           ))}
         </div>
 
-        <div className={styles.card}>
-          <h2 className={styles.cardTitle}>Histórico de correções</h2>
+        <div className="fm-card">
+          <h3 className="fm-section-title">Histórico de correções</h3>
           {selected.corrections.length === 0 ? (
-            <p className={styles.hint}>
+            <p className="fm-hint">
               Nenhuma correção: o dia está como foi fechado.
             </p>
           ) : (
@@ -507,39 +505,33 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
   // ── Lista / fechamento ────────────────────────────────────────────────
   return (
     <div className={styles.container}>
-      <div className={styles.pageHeader}>
-        <div>
-          <h1 className={styles.pageTitle}>Fechamento de Caixa</h1>
-          <p className={styles.pageSub}>
-            Confira o dia, conte o dinheiro da gaveta e trave o dia.
-          </p>
-        </div>
-      </div>
+      <p className={styles.pageSub}>
+        Confira o dia, conte o dinheiro da gaveta e trave o dia.
+      </p>
 
       {feedback && (
         <p
-          className={`${styles.feedback} ${
-            feedback.ok ? styles.feedbackOk : styles.feedbackError
-          }`}
+          className={`fm-feedback ${feedback.ok ? "fm-feedback-ok" : "fm-feedback-error"}`}
+          role="status"
         >
           {feedback.message}
         </p>
       )}
 
-      <div className={styles.card}>
-        <h2 className={styles.cardTitle}>Caixa de hoje</h2>
+      <div className="fm-card">
+        <h2 className="fm-section-title">Caixa de hoje</h2>
         {todayClosing ? (
           <>
-            <p className={styles.cardSub}>
+            <p className="fm-hint">
               Hoje já está fechado. Esperado{" "}
               {formatCurrency(todayClosing.totals.expectedCashCents)}, contado{" "}
               {formatCurrency(todayClosing.countedCashCents)} —{" "}
               {differenceLabel(todayClosing.differenceCents)}.
             </p>
-            <div className={styles.actions}>
+            <div className="fm-actions">
               <button
                 type="button"
-                className={styles.btnSecondary}
+                className="fm-btn fm-btn-secondary"
                 onClick={() => setSelectedId(todayClosing.id!)}
               >
                 Ver fechamento de hoje
@@ -548,16 +540,22 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
           </>
         ) : (
           <>
-            <p className={styles.cardSub}>
-              Até agora: entradas {formatCurrency(todaySummary.totalInflowCents)},
-              saídas {formatCurrency(todaySummary.totalOutflowCents)}. Dinheiro
-              esperado na gaveta:{" "}
-              <strong>{formatCurrency(todaySummary.expectedCashCents)}</strong>.
-            </p>
-            <div className={styles.actions}>
+            <div className={styles.expectedLabel}>Dinheiro esperado na gaveta</div>
+            <div className={styles.expectedValue}>
+              {formatCurrency(todaySummary.expectedCashCents)}
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Entradas de hoje</span>
+              <span className="fm-kv-value">{formatCurrency(todaySummary.totalInflowCents)}</span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Saídas de hoje</span>
+              <span className="fm-kv-value">− {formatCurrency(todaySummary.totalOutflowCents)}</span>
+            </div>
+            <div className="fm-actions">
               <button
                 type="button"
-                className={styles.btnPrimary}
+                className="fm-btn fm-btn-primary"
                 onClick={() => openCloseForm(today)}
               >
                 Fechar o dia de hoje
@@ -567,85 +565,94 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
         )}
       </div>
 
-      {unclosedDays.length > 0 && (
-        <div className={styles.card}>
-          <h2 className={styles.cardTitle}>Dias ainda não fechados</h2>
-          <p className={styles.cardSub}>
+      {unclosedSummaries.length > 0 && (
+        <section aria-label="Dias ainda não fechados">
+          <h2 className="fm-section-title">Dias ainda não fechados</h2>
+          <p className="fm-hint">
             Estes dias tiveram movimento e ainda não foram fechados. Dá para
             fechar agora, contando o dinheiro daquele dia.
           </p>
-          <div className={styles.unclosedList}>
-            {unclosedDays.map((date) => (
-              <div key={date} className={styles.unclosedRow}>
-                <span>
-                  {date === today
-                    ? "Hoje"
-                    : formatCivilDate(date)}{" "}
-                  sem fechamento
-                </span>
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  onClick={() => openCloseForm(date)}
-                >
-                  Fechar {formatCivilDate(date)}
-                </button>
+          <div className="fm-list">
+            {unclosedSummaries.map(({ date, expectedCashCents }) => (
+              <div key={date} className="fm-list-item">
+                <div className="fm-row">
+                  <span className="fm-row-main">
+                    <span className="fm-row-title">
+                      {date === today ? "Hoje" : formatCivilDate(date)}
+                    </span>
+                    <span className="fm-row-meta">
+                      Esperado na gaveta: {formatCurrency(expectedCashCents)}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="fm-btn fm-btn-secondary"
+                    onClick={() => openCloseForm(date)}
+                  >
+                    Fechar
+                  </button>
+                </div>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
       {showCloseForm && (
-        <div className={styles.card}>
-          <h2 className={styles.cardTitle}>Fechar o dia</h2>
-          <p className={styles.cardSub}>
-            Confira o resumo, conte o dinheiro da gaveta e confirme. Depois de
-            fechado, o dia fica travado: qualquer mudança vira correção com
+        <div className="fm-card">
+          <h2 className="fm-section-title">
+            Fechar {formatCivilDate(closeDate)}
+          </h2>
+          <p className="fm-hint">
+            Confira o esperado, conte o dinheiro da gaveta e confirme. Depois
+            de fechado, o dia fica travado: qualquer mudança vira correção com
             motivo registrado.
           </p>
-          <div className={styles.formGrid}>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="close-date">
-                Dia a fechar
-              </label>
-              <input
-                id="close-date"
-                className={styles.input}
-                type="date"
-                value={closeDate}
-                max={today}
-                onChange={(e) => setCloseDate(e.target.value)}
-              />
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="close-counted">
-                Dinheiro contado na gaveta (R$)
-              </label>
-              <input
-                id="close-counted"
-                className={styles.input}
-                inputMode="decimal"
-                placeholder="0,00"
-                value={countedInput}
-                onChange={(e) => setCountedInput(e.target.value)}
-              />
-            </div>
+
+          <div>
+            <label className="fm-field-label" htmlFor="close-date">
+              Dia a fechar
+            </label>
+            <input
+              id="close-date"
+              type="date"
+              value={closeDate}
+              max={today}
+              onChange={(e) => setCloseDate(e.target.value)}
+            />
           </div>
 
           {closeDateAlreadyClosed ? (
-            <p className={styles.warning}>
+            <p className="fm-feedback fm-feedback-warn">
               O dia {formatCivilDate(closeDate)} já está fechado. Para mudar
               algo nele, abra o fechamento e use a correção com motivo.
             </p>
           ) : (
             <>
+              {/* 1º: o esperado */}
               <DaySummaryView totals={closeSummary} />
+
+              {/* 2º: a contagem */}
+              <div>
+                <label className="fm-field-label" htmlFor="close-counted">
+                  Dinheiro contado na gaveta (R$)
+                </label>
+                <input
+                  id="close-counted"
+                  inputMode="decimal"
+                  placeholder="0,00"
+                  value={countedInput}
+                  onChange={(e) => setCountedInput(e.target.value)}
+                />
+              </div>
+
+              {/* 3º: a diferença, ao vivo */}
               {differenceCents !== null && (
                 <p
                   className={`${styles.differenceLine} ${
                     differenceCents === 0 ? styles.diffOk : styles.diffBad
                   }`}
+                  role="status"
                 >
                   Diferença: {differenceLabel(differenceCents)}
                   {differenceCents !== 0
@@ -653,8 +660,9 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
                     : ""}
                 </p>
               )}
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="close-note">
+
+              <div>
+                <label className="fm-field-label" htmlFor="close-note">
                   Observação{" "}
                   {differenceCents !== null && differenceCents !== 0
                     ? "(obrigatória: a contagem não bateu)"
@@ -662,7 +670,6 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
                 </label>
                 <textarea
                   id="close-note"
-                  className={styles.textarea}
                   placeholder="Ex.: faltou o troco de uma venda em dinheiro"
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
@@ -670,15 +677,15 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
                 />
               </div>
               {closeDate === today && (
-                <p className={styles.warning}>
+                <p className="fm-feedback fm-feedback-warn">
                   Atenção: fechando hoje, qualquer lançamento novo de hoje só
                   entra depois como correção com motivo.
                 </p>
               )}
-              <div className={styles.actions}>
+              <div className="fm-actions">
                 <button
                   type="button"
-                  className={styles.btnPrimary}
+                  className="fm-btn fm-btn-primary"
                   onClick={handleCloseDay}
                   disabled={busy}
                 >
@@ -688,7 +695,7 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
                 </button>
                 <button
                   type="button"
-                  className={styles.btnGhost}
+                  className="fm-btn fm-btn-ghost"
                   onClick={() => setShowCloseForm(false)}
                   disabled={busy}
                 >
@@ -700,43 +707,51 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
         </div>
       )}
 
-      <div className={styles.card}>
-        <h2 className={styles.cardTitle}>Fechamentos anteriores</h2>
+      <section aria-label="Fechamentos anteriores">
+        <h2 className="fm-section-title">Fechamentos anteriores</h2>
         {closings.length === 0 ? (
-          <p className={styles.hint}>
-            Nenhum dia fechado ainda. Feche o primeiro dia acima.
-          </p>
+          <EmptyState
+            variant="first"
+            title="Nenhum dia fechado ainda"
+            text="Feche o primeiro dia acima para travar o caixa e guardar o histórico."
+            actionLabel="Fechar o dia de hoje"
+            onAction={() => openCloseForm(today)}
+          />
         ) : (
-          <div className={styles.historyList}>
+          <div className="fm-list">
             {closings.map((closing) => (
-              <button
-                key={closing.id}
-                type="button"
-                className={styles.historyRow}
-                onClick={() => setSelectedId(closing.id!)}
-              >
-                <span>
-                  <span className={styles.historyDate}>
-                    {formatCivilDate(closing.dateCivil)}
-                  </span>
-                  <span className={styles.historyMeta}>
-                    Líquido {formatCurrency(closing.totals.netCents)} ·
-                    esperado {formatCurrency(closing.totals.expectedCashCents)}
-                  </span>
-                </span>
-                <span className={styles.badgeRow}>
-                  {closing.corrected && (
-                    <span className={`${styles.badge} ${styles.badgeCorrected}`}>
-                      Corrigido
+              <div key={closing.id} className="fm-list-item">
+                <button
+                  type="button"
+                  className="fm-row"
+                  onClick={() => setSelectedId(closing.id!)}
+                >
+                  <span className="fm-row-main">
+                    <span className="fm-row-title">
+                      {formatCivilDate(closing.dateCivil)}
                     </span>
-                  )}
-                  {differenceBadge(closing)}
-                </span>
-              </button>
+                    <span className="fm-row-meta">
+                      Esperado {formatCurrency(closing.totals.expectedCashCents)} ·
+                      contado {formatCurrency(closing.countedCashCents)} · líquido{" "}
+                      {formatCurrency(closing.totals.netCents)}
+                    </span>
+                  </span>
+                  <span className="fm-row-side">
+                    {differencePill(closing)}
+                    {closing.corrected && (
+                      <span className="fm-pill fm-pill-purple">Corrigido</span>
+                    )}
+                  </span>
+                </button>
+              </div>
             ))}
           </div>
         )}
-      </div>
+        <p className="fm-hint">
+          {formatCount(closings.length)}{" "}
+          {closings.length === 1 ? "dia fechado" : "dias fechados"} no histórico.
+        </p>
+      </section>
     </div>
   );
 };
@@ -788,20 +803,19 @@ const CountedCorrectionModal: React.FC<{
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div className={styles.modal}>
+      <div className={`${styles.modal} sheetUp`}>
         <h2 className={styles.modalTitle}>Corrigir contagem</h2>
-        <p className={styles.modalText}>
+        <p className="fm-hint">
           Contagem atual: {formatCurrency(closing.countedCashCents)}. Esperado:{" "}
           {formatCurrency(closing.totals.expectedCashCents)}. A correção fica
           registrada no fechamento de {formatCivilDate(closing.dateCivil)}.
         </p>
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="counted-correction-value">
+        <div>
+          <label className="fm-field-label" htmlFor="counted-correction-value">
             Novo dinheiro contado (R$)
           </label>
           <input
             id="counted-correction-value"
-            className={styles.input}
             inputMode="decimal"
             value={countedInput}
             onChange={(e) => setCountedInput(e.target.value)}
@@ -816,24 +830,23 @@ const CountedCorrectionModal: React.FC<{
             Nova diferença: {differenceLabel(difference)}
           </p>
         )}
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="counted-correction-reason">
+        <div>
+          <label className="fm-field-label" htmlFor="counted-correction-reason">
             Motivo da correção *
           </label>
           <textarea
             id="counted-correction-reason"
-            className={styles.textarea}
             placeholder="Ex.: contei errado, tinha nota dobrada"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             rows={2}
           />
         </div>
-        {error && <p className={styles.inlineError}>{error}</p>}
-        <div className={styles.actions}>
+        {error && <p className="fm-feedback fm-feedback-error">{error}</p>}
+        <div className="fm-actions">
           <button
             type="button"
-            className={styles.btnPrimary}
+            className="fm-btn fm-btn-primary"
             onClick={handleConfirm}
             disabled={busy}
           >
@@ -841,7 +854,7 @@ const CountedCorrectionModal: React.FC<{
           </button>
           <button
             type="button"
-            className={styles.btnGhost}
+            className="fm-btn fm-btn-ghost"
             onClick={onClose}
             disabled={busy}
           >

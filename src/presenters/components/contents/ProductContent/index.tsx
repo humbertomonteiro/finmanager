@@ -2,37 +2,50 @@
 import { useState, useMemo } from "react";
 import { useProduct } from "../../../contexts/ProductContext";
 import { ActiveViewProps, type EditingData } from "../../../pages/Dashboard";
+import { formatCurrency } from "../../../../utils/formatCurrency";
+import { formatCount } from "../../../../utils/formatNumber";
+import { normalizeNameKey } from "../../../../domain/services/fiado";
 import ProductCard from "../../sections/product/ProductCard";
+import { EmptyState } from "../../shared/EmptyState";
 import styles from "./productContent.module.css";
 
 interface ProductContentProps {
   handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
 }
 
+type StockFilter = "" | "low" | "out" | "ok";
+
+const STOCK_CHIPS: { id: StockFilter; label: string }[] = [
+  { id: "", label: "Todos" },
+  { id: "low", label: "Acabando (0–5)" },
+  { id: "out", label: "Sem estoque" },
+  { id: "ok", label: "Em estoque" },
+];
+
 export default function ProductContent({
   handleActiveView,
 }: ProductContentProps) {
   const { products } = useProduct();
   const [search, setSearch] = useState("");
-  const [stockFilter, setStockFilter] = useState("");
+  const [stockFilter, setStockFilter] = useState<StockFilter>("");
   const [sortBy, setSortBy] = useState("name");
 
   const displayed = useMemo(() => {
     let list = [...products];
 
     if (search.trim()) {
-      const q = search.toLowerCase();
+      const q = normalizeNameKey(search);
+      const digits = search.replace(/\D/g, "");
       list = list.filter(
         (p) =>
-          p.name.toLowerCase().includes(q) ||
-          String(p.code).includes(q) ||
-          (p.supplier || "").toLowerCase().includes(q)
+          normalizeNameKey(p.name).includes(q) ||
+          (digits !== "" && String(p.code).includes(digits)) ||
+          normalizeNameKey(p.supplier || "").includes(q)
       );
     }
 
-    if (stockFilter === "ok") list = list.filter((p) => (p.stock ?? 0) > 10);
-    if (stockFilter === "low")
-      list = list.filter((p) => (p.stock ?? 0) > 0 && (p.stock ?? 0) <= 10);
+    if (stockFilter === "ok") list = list.filter((p) => (p.stock ?? 0) > 5);
+    if (stockFilter === "low") list = list.filter((p) => (p.stock ?? 0) <= 5);
     if (stockFilter === "out") list = list.filter((p) => (p.stock ?? 0) === 0);
 
     if (sortBy === "name") list.sort((a, b) => a.name.localeCompare(b.name));
@@ -56,158 +69,174 @@ export default function ProductContent({
     return list;
   }, [products, search, stockFilter, sortBy]);
 
-  // Summary stats
-  const totalStock = products.reduce((s, p) => s + (p.stock ?? 0), 0);
-  const lowStock = products.filter(
-    (p) => (p.stock ?? 0) > 0 && (p.stock ?? 0) <= 10
-  ).length;
+  // Resumo (sempre sobre o catálogo inteiro)
+  const totalStockUnits = products.reduce((s, p) => s + (p.stock ?? 0), 0);
+  const stockValue = products.reduce(
+    (s, p) => s + p.costPriceCents * (p.stock ?? 0),
+    0
+  );
+  const lowStock = products.filter((p) => (p.stock ?? 0) <= 5).length;
   const outOfStock = products.filter((p) => (p.stock ?? 0) === 0).length;
+  const displayedValue = displayed.reduce(
+    (s, p) => s + p.costPriceCents * (p.stock ?? 0),
+    0
+  );
+
+  const hasFilter = search.trim() !== "" || stockFilter !== "";
+  const clearFilters = () => {
+    setSearch("");
+    setStockFilter("");
+  };
 
   return (
     <div className={styles.container}>
-      {/* Quick stats */}
+      {/* Faixa de resumo */}
       {products.length > 0 && (
-        <div className={styles.quickStats}>
+        <div className={styles.summaryGrid}>
           <div className={styles.stat}>
-            <span className={styles.statVal}>{products.length}</span>
-            <span className={styles.statLbl}>Produtos</span>
+            <span className={styles.statVal}>{formatCount(products.length)}</span>
+            <span className={styles.statLbl}>Total de produtos</span>
+            <span className={styles.statSub}>{formatCount(totalStockUnits)} un. em estoque</span>
           </div>
-          <div className={styles.statDivider} />
           <div className={styles.stat}>
-            <span className={styles.statVal}>{totalStock}</span>
-            <span className={styles.statLbl}>Total em estoque</span>
+            <span className={styles.statVal}>{formatCurrency(stockValue)}</span>
+            <span className={styles.statLbl}>Valor em estoque</span>
+            <span className={styles.statSub}>pelo preço de custo</span>
           </div>
-          <div className={styles.statDivider} />
-          <div
-            className={`${styles.stat} ${styles.statClickable}`}
+          <button
+            type="button"
+            className={`${styles.stat} ${styles.statBtn}`}
             onClick={() => setStockFilter(stockFilter === "low" ? "" : "low")}
-            title="Filtrar estoque baixo"
+            aria-pressed={stockFilter === "low"}
           >
-            <span
-              className={`${styles.statVal} ${
-                lowStock > 0 ? styles.amber : ""
-              }`}
-            >
-              {lowStock}
+            <span className={`${styles.statVal} ${lowStock > 0 ? styles.amber : ""}`}>
+              {formatCount(lowStock)}
             </span>
-            <span className={styles.statLbl}>Estoque baixo</span>
-          </div>
-          <div className={styles.statDivider} />
-          <div
-            className={`${styles.stat} ${styles.statClickable}`}
+            <span className={styles.statLbl}>Acabando (0–5 un.)</span>
+            <span className={styles.statSub}>toque para filtrar</span>
+          </button>
+          <button
+            type="button"
+            className={`${styles.stat} ${styles.statBtn}`}
             onClick={() => setStockFilter(stockFilter === "out" ? "" : "out")}
-            title="Filtrar sem estoque"
+            aria-pressed={stockFilter === "out"}
           >
-            <span
-              className={`${styles.statVal} ${
-                outOfStock > 0 ? styles.red : ""
-              }`}
-            >
-              {outOfStock}
+            <span className={`${styles.statVal} ${outOfStock > 0 ? styles.red : ""}`}>
+              {formatCount(outOfStock)}
             </span>
             <span className={styles.statLbl}>Sem estoque</span>
-          </div>
+            <span className={styles.statSub}>toque para filtrar</span>
+          </button>
         </div>
       )}
 
-      {/* Filter bar */}
+      {/* Busca e filtros */}
       <div className={styles.filterBar}>
-        <div className={styles.searchBox}>
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            style={{ color: "var(--text-3)", flexShrink: 0 }}
-          >
+        <div className="fm-search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <circle cx="11" cy="11" r="8" />
             <path d="m21 21-4.35-4.35" />
           </svg>
           <input
-            type="text"
+            type="search"
             placeholder="Buscar por nome, código ou fornecedor..."
+            aria-label="Buscar produto"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
           {search && (
-            <button className={styles.clearBtn} onClick={() => setSearch("")}>
+            <button className="fm-search-clear" onClick={() => setSearch("")} aria-label="Limpar busca">
               ×
             </button>
           )}
         </div>
 
-        <select
-          className={styles.select}
-          value={stockFilter}
-          onChange={(e) => setStockFilter(e.target.value)}
-        >
-          <option value="">Todo estoque</option>
-          <option value="ok">Estoque ok (+ 10)</option>
-          <option value="low">Estoque baixo (≤ 10)</option>
-          <option value="out">Sem estoque</option>
-        </select>
-
-        <select
-          className={styles.select}
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value)}
-        >
-          <option value="name">Ordenar: Nome A-Z</option>
-          <option value="stock">Ordenar: Menor estoque</option>
-          <option value="price">Ordenar: Maior preço</option>
-          <option value="profit">Ordenar: Maior lucro</option>
-          <option value="margin">Ordenar: Maior margem</option>
-        </select>
-
-        <div className={styles.count}>
-          {displayed.length} produto{displayed.length !== 1 ? "s" : ""}
+        <div className={styles.filterRow}>
+          <div className="fm-chips" role="group" aria-label="Filtrar por estoque">
+            {STOCK_CHIPS.map((chip) => (
+              <button
+                key={chip.id || "todos"}
+                type="button"
+                className={`fm-chip ${stockFilter === chip.id ? "fm-chip-active" : ""}`}
+                aria-pressed={stockFilter === chip.id}
+                onClick={() => setStockFilter(chip.id)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+          <select
+            className={styles.select}
+            aria-label="Ordenar produtos"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+          >
+            <option value="name">Ordenar: Nome A-Z</option>
+            <option value="stock">Ordenar: Menor estoque</option>
+            <option value="price">Ordenar: Maior preço</option>
+            <option value="profit">Ordenar: Maior lucro</option>
+            <option value="margin">Ordenar: Maior margem</option>
+          </select>
         </div>
+
+        {hasFilter && (
+          <div className="fm-chips" aria-label="Filtros ativos">
+            {search.trim() && (
+              <button type="button" className="fm-chip fm-chip-removable" onClick={() => setSearch("")}>
+                Busca: “{search.trim()}” ×
+              </button>
+            )}
+            {stockFilter && (
+              <button type="button" className="fm-chip fm-chip-removable" onClick={() => setStockFilter("")}>
+                {STOCK_CHIPS.find((c) => c.id === stockFilter)?.label} ×
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Grid */}
+      {/* Totais do filtro */}
+      <div className="fm-totalsbar" role="status">
+        <span>
+          <strong>{formatCount(displayed.length)}</strong>{" "}
+          {displayed.length === 1 ? "produto" : "produtos"}
+        </span>
+        <span>
+          Valor em estoque <strong>{formatCurrency(displayedValue)}</strong>
+        </span>
+      </div>
+
+      {/* Lista */}
       {displayed.length === 0 ? (
-        <div className={styles.empty}>
-          <div className={styles.emptyIcon}>
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z" />
-            </svg>
-          </div>
-          <div className={styles.emptyTitle}>
-            {search || stockFilter
-              ? "Nenhum produto encontrado"
-              : "Nenhum produto cadastrado"}
-          </div>
-          <div className={styles.emptySub}>
-            {search || stockFilter
-              ? "Tente ajustar os filtros"
-              : "Adicione seu primeiro produto para começar"}
-          </div>
-          {!search && !stockFilter && (
-            <button
-              className={styles.emptyBtn}
-              onClick={() => handleActiveView("new-product")}
-            >
-              + Adicionar Produto
-            </button>
-          )}
-        </div>
+        hasFilter ? (
+          <EmptyState
+            variant="no-results"
+            title="Nenhum produto encontrado"
+            text={
+              search.trim()
+                ? `Nada para “${search.trim()}”. Limpe a busca ou cadastre o produto.`
+                : "Nenhum produto com esse filtro de estoque."
+            }
+            actionLabel="Limpar busca"
+            onAction={clearFilters}
+            secondaryLabel="Cadastrar produto"
+            onSecondary={() => handleActiveView("new-product")}
+          />
+        ) : (
+          <EmptyState
+            variant="first"
+            title="Nenhum produto cadastrado"
+            text="Cadastre o primeiro produto para começar a vender."
+            actionLabel="Cadastrar produto"
+            onAction={() => handleActiveView("new-product")}
+          />
+        )
       ) : (
-        <div className={styles.grid}>
+        <div className="fm-list">
           {displayed.map((p) => (
-            <ProductCard
-              key={p.id}
-              product={p}
-              handleActiveView={handleActiveView}
-            />
+            <div key={p.id} className="fm-list-item">
+              <ProductCard product={p} handleActiveView={handleActiveView} />
+            </div>
           ))}
         </div>
       )}
