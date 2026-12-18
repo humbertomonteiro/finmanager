@@ -2,6 +2,14 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Transaction } from "../domain/entities/Transaction";
 import { CollapsibleItemsList } from "../presenters/components/shared/CollapsibleItemsList";
+
+// O card importa o detalhe, que importa contextos e a config do Firebase;
+// o teste não abre o detalhe, então basta um mock leve da config.
+vi.mock("../infrastructure/config/firebaseConfig", () => ({
+  auth: {},
+  db: {},
+}));
+
 import TransactionCard from "../presenters/components/sections/transaction/TransactionCard";
 
 const rows = (count: number) =>
