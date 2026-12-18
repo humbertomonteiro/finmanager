@@ -18,6 +18,7 @@ import {
 import type { ResetType } from "../../../../../domain/usecases/ResetSystemUsecase";
 import { formatCount } from "../../../../../utils/formatNumber";
 import { FiadoSettings } from "../../settings/FiadoSettings";
+import { PricingSettings } from "../../settings/PricingSettings";
 import styles from "./systemResetSettings.module.css";
 
 type ResetMode = "transactions" | "products" | "all";
@@ -36,6 +37,7 @@ const RESET_LABELS: Record<ResetMode, string> = {
 
 const SECTIONS = [
   { id: "config-fiado", label: "Fiado e WhatsApp" },
+  { id: "config-precificacao", label: "Precificação" },
   { id: "config-backup", label: "Backup" },
   { id: "config-perigo", label: "Zona de perigo" },
 ];
@@ -223,6 +225,15 @@ export const SystemResetSettings: React.FC = () => {
       </div>
 
       <FiadoSettings />
+
+      {/* Precificação */}
+      <section
+        id="config-precificacao"
+        className={styles.card}
+        aria-label="Precificação"
+      >
+        <PricingSettings />
+      </section>
 
       {/* Backup */}
       <section

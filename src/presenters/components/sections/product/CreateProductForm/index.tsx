@@ -11,13 +11,14 @@ import {
   parseMoneyToCents,
   tryParseMoneyToCents,
 } from "../../../../../domain/money";
-import { formatCurrency } from "../../../../../utils/formatCurrency";
-import { formatPercent } from "../../../../../utils/formatNumber";
+import { PricingAssistant } from "../../pricing/PricingAssistant";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./createProductForm.module.css";
 
 interface Props {
   product?: Product;
+  /** Preços vindos do simulador de precificação (produto novo). */
+  prefill?: { costPriceCents: number; salePriceCents: number };
   handleActiveView: (view: ActiveViewProps, data?: EditingData) => void;
   onClose?: () => void;
   /** Embutido no painel '+' (tipo Produto): sem cabeçalho próprio. */
@@ -28,6 +29,7 @@ interface Props {
 
 export const CreateProductForm: React.FC<Props> = ({
   product,
+  prefill,
   handleActiveView,
   onClose,
   embedded = false,
@@ -58,14 +60,14 @@ export const CreateProductForm: React.FC<Props> = ({
       setSale(moneyCentsToInput(product.salePriceCents));
       setStock(String(product.stock ?? 0));
       setDetailsOpen(true);
+    } else if (prefill) {
+      setCost(moneyCentsToInput(prefill.costPriceCents));
+      setSale(moneyCentsToInput(prefill.salePriceCents));
     }
-  }, [product]);
+  }, [product, prefill]);
 
   const costCents = tryParseMoneyToCents(costPrice) ?? 0;
   const saleCents = tryParseMoneyToCents(salePrice) ?? 0;
-  const profitCents = saleCents - costCents;
-  const marginPercent = costCents > 0 ? (profitCents / costCents) * 100 : null;
-  const showProfit = costCents > 0 && saleCents > 0;
 
   const handleClose = () => {
     if (onClose) onClose();
@@ -174,31 +176,12 @@ export const CreateProductForm: React.FC<Props> = ({
           </div>
         </div>
 
-        {showProfit && (
-          <div className={styles.profitBox}>
-            <div className="fm-kv">
-              <span className="fm-kv-label">Lucro unitário</span>
-              <span
-                className={`fm-kv-value ${profitCents < 0 ? styles.profitNeg : ""}`}
-              >
-                {formatCurrency(profitCents)}
-              </span>
-            </div>
-            <div className="fm-kv">
-              <span className="fm-kv-label">Margem sobre o custo</span>
-              <span
-                className={`fm-kv-value ${profitCents < 0 ? styles.profitNeg : ""}`}
-              >
-                {marginPercent !== null ? formatPercent(marginPercent) : "—"}
-              </span>
-            </div>
-            {profitCents < 0 && (
-              <p className="fm-hint">
-                A venda está abaixo do custo — confira os preços antes de
-                salvar.
-              </p>
-            )}
-          </div>
+        {costCents > 0 && (
+          <PricingAssistant
+            baseCostCents={costCents}
+            currentPriceCents={saleCents}
+            onApplyPrice={(cents) => setSale(moneyCentsToInput(cents))}
+          />
         )}
 
         <div className={styles.stockField}>

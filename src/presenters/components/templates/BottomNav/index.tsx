@@ -7,7 +7,7 @@ import type { ActiveViewProps } from "../../../pages/Dashboard";
 import { formatCount } from "../../../../utils/formatNumber";
 import { MdDashboard, MdSettings } from "react-icons/md";
 import { FaBox, FaBoxes, FaClipboardList, FaCashRegister } from "react-icons/fa";
-import { FaHandshake, FaPlus, FaUserGroup, FaArrowRightArrowLeft } from "react-icons/fa6";
+import { FaHandshake, FaPlus, FaUserGroup, FaArrowRightArrowLeft, FaTag } from "react-icons/fa6";
 import { GrTransaction } from "react-icons/gr";
 import { IoClose } from "react-icons/io5";
 
@@ -28,6 +28,7 @@ const MORE_VIEWS: ActiveViewProps[] = [
   "credit-customers",
   "orders",
   "cash-closing",
+  "pricing",
   "adjust-stock",
   "system-settings",
   "customer-migration",
@@ -92,6 +93,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           : undefined,
     },
     { view: "adjust-stock", label: "Estoque", icon: <FaBoxes /> },
+    { view: "pricing", label: "Precificação", icon: <FaTag /> },
     { view: "system-settings", label: "Configurações", icon: <MdSettings /> },
     ...(showMigration
       ? [

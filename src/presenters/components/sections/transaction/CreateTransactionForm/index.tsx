@@ -38,6 +38,8 @@ import { useOrders } from "../../../../contexts/OrderContext";
 import { CreateOrderForm } from "../../order/CreateOrderForm";
 import { CreateProductForm } from "../../product/CreateProductForm";
 import { rankRecentCustomerIds } from "../../../../../domain/services/customerSearch";
+import { PricingAssistant } from "../../pricing/PricingAssistant";
+import { laborCostCents } from "../../../../../domain/services/pricing";
 import { rankRecentProductIds } from "../../../../../domain/services/productSearch";
 import { useSettings } from "../../../../contexts/SettingsContext";
 import { useClosing } from "../../../../contexts/ClosingContext";
@@ -153,6 +155,8 @@ export const CreateTransactionForm: React.FC<Props> = ({
   const [value, setValue] = useState("");
   const [discount, setDiscount] = useState("");
   const [serviceCost, setServiceCost] = useState("");
+  const [serviceHours, setServiceHours] = useState("");
+  const [serviceMinutes, setServiceMinutes] = useState("");
   const [dateCivil, setDateCivil] = useState(presetDate ?? todayCivilDate());
   const [dueDateCivil, setDueDateCivil] = useState(
     endOfMonthCivil(presetDate ?? todayCivilDate())
@@ -742,19 +746,68 @@ export const CreateTransactionForm: React.FC<Props> = ({
                   />
                 </div>
                 {isServiceType && (
-                  <div>
-                    <label className="fm-field-label" htmlFor="transaction-service-cost">
-                      Custo do serviço (R$, opcional)
-                    </label>
-                    <input
-                      id="transaction-service-cost"
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="Ex.: papel, tinta, encadernação"
-                      value={serviceCost}
-                      onChange={(e) => setServiceCost(e.target.value)}
-                    />
-                  </div>
+                  <>
+                    <div>
+                      <label className="fm-field-label" htmlFor="transaction-service-cost">
+                        Custo do material (R$, opcional)
+                      </label>
+                      <input
+                        id="transaction-service-cost"
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="Ex.: papel, tinta, encadernação"
+                        value={serviceCost}
+                        onChange={(e) => setServiceCost(e.target.value)}
+                      />
+                    </div>
+                    <div className={styles.formRow}>
+                      <div>
+                        <label className="fm-field-label" htmlFor="transaction-service-hours">
+                          Tempo de trabalho (horas)
+                        </label>
+                        <input
+                          id="transaction-service-hours"
+                          type="text"
+                          inputMode="numeric"
+                          placeholder="0"
+                          value={serviceHours}
+                          onChange={(e) => setServiceHours(e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label className="fm-field-label" htmlFor="transaction-service-minutes">
+                          Minutos
+                        </label>
+                        <input
+                          id="transaction-service-minutes"
+                          type="text"
+                          inputMode="numeric"
+                          placeholder="0"
+                          value={serviceMinutes}
+                          onChange={(e) => setServiceMinutes(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    {(() => {
+                      const materialCents = tryParseMoneyToCents(serviceCost) ?? 0;
+                      const minutes =
+                        (Number(serviceHours) || 0) * 60 +
+                        (Number(serviceMinutes) || 0);
+                      const baseCents =
+                        materialCents +
+                        laborCostCents(minutes, settings.hourlyRateCents);
+                      return baseCents > 0 ? (
+                        <PricingAssistant
+                          baseCostCents={baseCents}
+                          currentPriceCents={tryParseMoneyToCents(value) ?? 0}
+                          priceLabel="valor sugerido do serviço"
+                          onApplyPrice={(cents) =>
+                            setValue(moneyCentsToInput(cents))
+                          }
+                        />
+                      ) : null;
+                    })()}
+                  </>
                 )}
               </div>
             )}

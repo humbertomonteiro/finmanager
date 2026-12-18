@@ -29,6 +29,26 @@ export function shopSettingsFromFirestore(
         typeof data.orderReadyTemplate === "string"
           ? data.orderReadyTemplate
           : undefined,
+      desiredMarginPercentage:
+        typeof data.desiredMarginPercentage === "number"
+          ? data.desiredMarginPercentage
+          : undefined,
+      hourlyRateCents:
+        typeof data.hourlyRateCents === "number" ? data.hourlyRateCents : undefined,
+      monthlyFixedCostsCents:
+        typeof data.monthlyFixedCostsCents === "number"
+          ? data.monthlyFixedCostsCents
+          : undefined,
+      averageMonthlyRevenueCents:
+        typeof data.averageMonthlyRevenueCents === "number"
+          ? data.averageMonthlyRevenueCents
+          : undefined,
+      cardFeePercentage:
+        typeof data.cardFeePercentage === "number"
+          ? data.cardFeePercentage
+          : undefined,
+      taxPercentage:
+        typeof data.taxPercentage === "number" ? data.taxPercentage : undefined,
       updatedAt: parseDateValue(data.updatedAt),
     },
     uid
@@ -47,6 +67,12 @@ export function shopSettingsToFirestore(
     gentleTemplate: settings.gentleTemplate,
     overdueTemplate: settings.overdueTemplate,
     orderReadyTemplate: settings.orderReadyTemplate,
+    desiredMarginPercentage: settings.desiredMarginPercentage,
+    hourlyRateCents: settings.hourlyRateCents,
+    monthlyFixedCostsCents: settings.monthlyFixedCostsCents,
+    averageMonthlyRevenueCents: settings.averageMonthlyRevenueCents,
+    cardFeePercentage: settings.cardFeePercentage,
+    taxPercentage: settings.taxPercentage,
     updatedAt: new Date().toISOString(),
   };
   assertNoUndefined(payload, "settings");

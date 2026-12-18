@@ -47,11 +47,27 @@ vi.mock("../presenters/contexts/OrderContext", () => ({
   }),
 }));
 
-vi.mock("../presenters/contexts/SettingsContext", () => ({
-  useSettings: () => ({
-    settings: { creditMarkupPercentage: 10 },
-  }),
-}));
+vi.mock("../presenters/contexts/SettingsContext", async () => {
+  const { createContext } = await import("react");
+  const settings = {
+    creditMarkupPercentage: 10,
+    desiredMarginPercentage: 30,
+    hourlyRateCents: 0,
+    monthlyFixedCostsCents: 0,
+    averageMonthlyRevenueCents: 0,
+    cardFeePercentage: 0,
+    taxPercentage: 0,
+  };
+  return {
+    SettingsContext: createContext({
+      settings,
+      settingsLoaded: true,
+      fetchSettings: vi.fn(async () => {}),
+      saveSettings: vi.fn(async (s: unknown) => s),
+    }),
+    useSettings: () => ({ settings }),
+  };
+});
 
 vi.mock("../presenters/contexts/ClosingContext", () => ({
   useClosing: () => ({

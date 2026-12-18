@@ -20,6 +20,7 @@ const VIEW_TITLES: Record<string, string> = {
   "credit-customers": "Clientes",
   orders: "Pedidos da Gráfica",
   "cash-closing": "Fechamento de Caixa",
+  pricing: "Precificação",
   "customer-migration": "Migrar Fiados",
   "system-settings": "Configurações",
   "new-transaction": "Novo registro",

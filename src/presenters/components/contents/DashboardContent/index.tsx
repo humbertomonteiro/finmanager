@@ -6,6 +6,11 @@ import { useTransaction } from "../../../contexts/TransactionContext";
 import { useOrders } from "../../../contexts/OrderContext";
 import { useProduct } from "../../../contexts/ProductContext";
 import { useClosing } from "../../../contexts/ClosingContext";
+import { useSettings } from "../../../contexts/SettingsContext";
+import {
+  assessMargin,
+  fixedCostsPercentage,
+} from "../../../../domain/services/pricing";
 import {
   computeDaySummary,
   differenceLabel,
@@ -92,6 +97,7 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
   const { transactions, creditPayments, fiadoCharges } = useTransaction();
   const { orders, orderPayments } = useOrders();
   const { products } = useProduct();
+  const { settings } = useSettings();
   const { customers } = useCustomer();
   const { closings, closingForDate } = useClosing();
   const [period, setPeriod] = useState<Period>("month");
@@ -280,11 +286,34 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
       });
     }
 
+    const lowMargin = products.filter(
+      (p) =>
+        assessMargin(p.costPriceCents, p.salePriceCents, settings.desiredMarginPercentage, {
+          fixedPercentage: fixedCostsPercentage(
+            settings.monthlyFixedCostsCents,
+            settings.averageMonthlyRevenueCents
+          ),
+          taxPercentage: settings.taxPercentage,
+        }).health !== "boa"
+    );
+    if (lowMargin.length > 0) {
+      items.push({
+        key: "margens",
+        title:
+          lowMargin.length === 1
+            ? "1 produto com margem apertada"
+            : `${formatCount(lowMargin.length)} produtos com margem apertada`,
+        meta: "Ajuste os preços na Precificação",
+        tone: "amber",
+        view: "pricing",
+      });
+    }
+
     const toneRank = { red: 0, amber: 1, neutral: 2 } as const;
     return items
       .sort((a, b) => toneRank[a.tone] - toneRank[b.tone])
       .slice(0, 8);
-  }, [fiadoGroups, orders, stockInfo, cashToday.unclosed, today]);
+  }, [fiadoGroups, orders, stockInfo, cashToday.unclosed, today, products, settings]);
 
   // ── Gráfico: vendas dos últimos 7 dias ──────────────────────────────────
   const weekChart = useMemo(() => {

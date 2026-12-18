@@ -508,6 +508,52 @@ describe("firestore.rules — dono-only", () => {
       })
     );
   });
+
+  it("campos de precificação nas configurações são validados", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    const settings = {
+      userId: "dono-1",
+      shopName: "Lojinha da Escola",
+      pixKey: "loja@exemplo.com",
+      creditMarkupPercentage: 10,
+      gentleTemplate: "Olá, {nome}!",
+      overdueTemplate: "Olá, {nome}! Venceu.",
+      orderReadyTemplate:
+        "Olá, {nome}! Seu pedido ({pedido}) está pronto. {saldo} {pix}",
+      desiredMarginPercentage: 30,
+      hourlyRateCents: 2500,
+      monthlyFixedCostsCents: 80000,
+      averageMonthlyRevenueCents: 533333,
+      cardFeePercentage: 4,
+      taxPercentage: 0,
+      updatedAt: "2026-12-18T12:00:00.000Z",
+    };
+    await assertSucceeds(setDoc(doc(db, "settings", "dono-1"), settings));
+    await assertFails(
+      setDoc(doc(db, "settings", "dono-1"), {
+        ...settings,
+        desiredMarginPercentage: 96,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "settings", "dono-1"), {
+        ...settings,
+        hourlyRateCents: -1,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "settings", "dono-1"), {
+        ...settings,
+        cardFeePercentage: 31,
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "settings", "dono-1"), {
+        ...settings,
+        monthlyFixedCostsCents: 10.5,
+      })
+    );
+  });
 });
 
 describe("firestore.rules — fechamento de caixa e trava do dia", () => {

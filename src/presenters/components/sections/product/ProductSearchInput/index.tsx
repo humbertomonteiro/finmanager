@@ -8,7 +8,8 @@ import {
   findProductByName,
   searchProducts,
 } from "../../../../../domain/services/productSearch";
-import { tryParseMoneyToCents } from "../../../../../domain/money";
+import { tryParseMoneyToCents, moneyCentsToInput } from "../../../../../domain/money";
+import { PricingAssistant } from "../../pricing/PricingAssistant";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { formatCount } from "../../../../../utils/formatNumber";
 import { errorMessage } from "../../../../../utils/errorMessage";
@@ -326,6 +327,14 @@ export const ProductSearchInput: React.FC<ProductSearchInputProps> = ({
               />
             </div>
           </div>
+          {(tryParseMoneyToCents(newCostPrice) ?? 0) > 0 && (
+            <PricingAssistant
+              compact
+              baseCostCents={tryParseMoneyToCents(newCostPrice) ?? 0}
+              currentPriceCents={tryParseMoneyToCents(newSalePrice) ?? 0}
+              onApplyPrice={(cents) => setNewSalePrice(moneyCentsToInput(cents))}
+            />
+          )}
           {duplicate && (
             <button
               type="button"

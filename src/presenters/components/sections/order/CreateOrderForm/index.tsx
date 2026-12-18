@@ -17,6 +17,9 @@ import {
 } from "../../../../../domain/money";
 import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { CustomerSearchInput } from "../../customer/CustomerSearchInput";
+import { PricingAssistant } from "../../pricing/PricingAssistant";
+import { useSettings } from "../../../../contexts/SettingsContext";
+import { laborCostCents } from "../../../../../domain/services/pricing";
 import { DateField } from "../../../shared/DateField";
 import { rankRecentCustomerIds } from "../../../../../domain/services/customerSearch";
 import styles from "./createOrderForm.module.css";
@@ -41,6 +44,8 @@ interface CreateOrderFormProps {
   /** Pedido em edição (undefined = novo pedido ou repetição). */
   editing?: GraphicOrder;
   prefill?: OrderFormPrefill;
+  /** Título quando há prefill (padrão: "Repetir pedido"). */
+  prefillTitle?: string;
   /** Embutido no painel de novo registro ('+'): sem cabeçalho próprio. */
   embedded?: boolean;
   onClose: () => void;
@@ -61,12 +66,14 @@ function itemsToRows(items: OrderItem[]): ItemRow[] {
 export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
   editing,
   prefill,
+  prefillTitle,
   embedded = false,
   onClose,
   onSaved,
 }) => {
   const { customers, createCustomer } = useCustomer();
   const { orders, createOrder, updateOrder } = useOrders();
+  const { settings } = useSettings();
   const { isLocked, lockingClosing, fetchClosings } = useClosing();
   const today = todayCivilDate();
 
@@ -118,6 +125,8 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
   const [costInput, setCostInput] = useState(
     initial?.costCents !== undefined ? moneyCentsToInput(initial.costCents) : ""
   );
+  const [laborHours, setLaborHours] = useState("");
+  const [laborMinutesInput, setLaborMinutesInput] = useState("");
   const [deliveryDate, setDeliveryDate] = useState(
     editing?.deliveryDateCivil ?? addDaysCivil(today, 7)
   );
@@ -243,7 +252,11 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
         {!embedded && (
           <div className={styles.formHeader}>
             <h2 className={styles.formTitle}>
-              {editing ? "Editar pedido" : prefill ? "Repetir pedido" : "Novo pedido da gráfica"}
+              {editing
+                ? "Editar pedido"
+                : prefill
+                  ? (prefillTitle ?? "Repetir pedido")
+                  : "Novo pedido da gráfica"}
             </h2>
             <button type="button" className="fm-btn fm-btn-ghost" onClick={onClose}>
               Fechar
@@ -382,7 +395,51 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
               onChange={(e) => setCostInput(e.target.value)}
             />
           </div>
+          <div>
+            <label className="fm-field-label" htmlFor="order-labor-hours">
+              Tempo de trabalho (horas, opcional)
+            </label>
+            <input
+              id="order-labor-hours"
+              inputMode="numeric"
+              placeholder="0"
+              value={laborHours}
+              onChange={(e) => setLaborHours(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="fm-field-label" htmlFor="order-labor-minutes">
+              Minutos
+            </label>
+            <input
+              id="order-labor-minutes"
+              inputMode="numeric"
+              placeholder="0"
+              value={laborMinutesInput}
+              onChange={(e) => setLaborMinutesInput(e.target.value)}
+            />
+          </div>
         </div>
+
+        {(() => {
+          const materialCents = tryParseMoneyToCents(costInput) ?? 0;
+          const minutes =
+            (Number(laborHours) || 0) * 60 + (Number(laborMinutesInput) || 0);
+          const baseCents =
+            materialCents + laborCostCents(minutes, settings.hourlyRateCents);
+          const totalCents = tryParseMoneyToCents(effectiveTotalInput) ?? 0;
+          return baseCents > 0 ? (
+            <PricingAssistant
+              baseCostCents={baseCents}
+              currentPriceCents={totalCents}
+              priceLabel="valor total sugerido"
+              onApplyPrice={(cents) => {
+                setTotalTouched(true);
+                setTotalInput(moneyCentsToInput(cents));
+              }}
+            />
+          ) : null;
+        })()}
 
         <div>
           <label className="fm-field-label" htmlFor="order-notes">
