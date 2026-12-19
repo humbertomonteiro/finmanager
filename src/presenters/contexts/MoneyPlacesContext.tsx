@@ -21,6 +21,11 @@ type MoneyPlacesContextType = {
   moneyTransfers: MoneyTransfer[];
   fetchMoneyTransfers: () => Promise<void>;
   createTransfer: (input: CreateMoneyTransferInput) => Promise<MoneyTransfer>;
+  /** Cria o ajuste inicial (várias movimentações) numa transação só. */
+  createTransfers: (
+    inputs: CreateMoneyTransferInput[],
+    correction?: CorrectionInput
+  ) => Promise<MoneyTransfer[]>;
   /** Confirma que um recebimento no cartão caiu na conta (líquido). */
   settleCardPayment: (
     source: CardSettlementSource,
@@ -31,6 +36,11 @@ type MoneyPlacesContextType = {
     transferId: string,
     correction?: CorrectionInput
   ) => Promise<MoneyTransfer>;
+  /** Desfaz o ajuste inicial inteiro numa transação só. */
+  reverseTransfers: (
+    transferIds: string[],
+    correction?: CorrectionInput
+  ) => Promise<MoneyTransfer[]>;
   /** Classifica lugares em lote ("Organizar lugares"). */
   assignPlaces: (assignments: PlaceAssignment[]) => Promise<void>;
   /** Desfaz a última classificação, restaurando os lugares anteriores. */
@@ -75,6 +85,15 @@ export const MoneyPlacesProvider: React.FC<{ children: React.ReactNode }> = ({
     [repository, fetchMoneyTransfers]
   );
 
+  const createTransfers = useCallback(
+    async (inputs: CreateMoneyTransferInput[], correction?: CorrectionInput) => {
+      const transfers = await repository.createMany(inputs, correction);
+      await fetchMoneyTransfers();
+      return transfers;
+    },
+    [repository, fetchMoneyTransfers]
+  );
+
   const settleCardPayment = useCallback(
     async (
       source: CardSettlementSource,
@@ -108,6 +127,15 @@ export const MoneyPlacesProvider: React.FC<{ children: React.ReactNode }> = ({
     [repository, fetchMoneyTransfers]
   );
 
+  const reverseTransfers = useCallback(
+    async (transferIds: string[], correction?: CorrectionInput) => {
+      const transfers = await repository.reverseMany(transferIds, correction);
+      await fetchMoneyTransfers();
+      return transfers;
+    },
+    [repository, fetchMoneyTransfers]
+  );
+
   // Transações e pagamentos de fiado se atualizam pelos listeners;
   // pagamentos de pedidos precisam de uma releitura.
   const assignPlaces = useCallback(
@@ -135,8 +163,10 @@ export const MoneyPlacesProvider: React.FC<{ children: React.ReactNode }> = ({
       moneyTransfers,
       fetchMoneyTransfers,
       createTransfer,
+      createTransfers,
       settleCardPayment,
       reverseTransfer,
+      reverseTransfers,
       assignPlaces,
       restorePlaces,
     }),
@@ -144,8 +174,10 @@ export const MoneyPlacesProvider: React.FC<{ children: React.ReactNode }> = ({
       moneyTransfers,
       fetchMoneyTransfers,
       createTransfer,
+      createTransfers,
       settleCardPayment,
       reverseTransfer,
+      reverseTransfers,
       assignPlaces,
       restorePlaces,
     ]

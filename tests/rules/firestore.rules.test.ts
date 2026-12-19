@@ -519,8 +519,35 @@ describe("firestore.rules — dono-only", () => {
     await assertFails(
       setDoc(doc(db, "moneyTransfers", "mt6"), { ...deposit, kind: "saque" })
     );
+    // Ajuste inicial dos lugares: válido sem taxa; com taxa, não.
+    await assertSucceeds(
+      setDoc(doc(db, "moneyTransfers", "mt7"), {
+        ...deposit,
+        kind: "ajuste_inicial",
+        fromPlace: "conta",
+        toPlace: "gaveta",
+        note: "Ajuste inicial dos lugares",
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, "moneyTransfers", "mt8"), {
+        ...deposit,
+        kind: "ajuste_inicial",
+        fromPlace: "conta",
+        toPlace: "gaveta",
+        feeCents: 100,
+      })
+    );
     const outra = testEnv.authenticatedContext("outra").firestore();
     await assertFails(getDoc(doc(outra, "moneyTransfers", "mt1")));
+    await assertFails(
+      setDoc(doc(outra, "moneyTransfers", "mt9"), {
+        ...deposit,
+        kind: "ajuste_inicial",
+        fromPlace: "conta",
+        toPlace: "maquininha",
+      })
+    );
     await assertSucceeds(
       updateDoc(doc(db, "moneyTransfers", "mt1"), {
         status: "reversed",

@@ -15,6 +15,8 @@ import { useSettings } from "../../../../contexts/SettingsContext";
 import { PAYMENT_METHOD_LABELS, type PaymentMethod } from "../../../../../domain/entities/Transaction";
 import { FiadoCharge } from "../../../../../domain/entities/FiadoCharge";
 import type { CreditPayment, ReceiptPaymentMethod } from "../../../../../domain/entities/CreditPayment";
+import type { MoneyPlace } from "../../../../../domain/entities/MoneyTransfer";
+import { paymentSuggestionForText } from "../../../../../domain/services/organizePlaces";
 import {
   diffDaysCivil,
   formatCivilDate,
@@ -52,6 +54,12 @@ import { formatCount } from "../../../../../utils/formatNumber";
 import { EmptyState } from "../../../shared/EmptyState";
 import { CollapsibleSection } from "../../../shared/CollapsibleSection";
 import { DateField } from "../../../shared/DateField";
+import { PaymentPlaceField } from "../../../shared/PaymentPlaceField";
+import {
+  moneyPlaceForSelection,
+  paymentSelectionError,
+  type PaymentSelectionMethod,
+} from "../../../shared/PaymentPlaceField/paymentSelection";
 import styles from "./creditSalesList.module.css";
 import { FaWhatsapp } from "react-icons/fa6";
 
@@ -64,8 +72,6 @@ const FILTER_CHIPS: { id: FiadoFilter; label: string }[] = [
   { id: "a-vencer", label: "A vencer" },
   { id: "quitados", label: "Quitados" },
 ];
-
-const RECEIPT_METHODS: ReceiptPaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
 
 function formatChargeMoment(sentAt: string): string {
   const date = new Date(sentAt);
@@ -119,7 +125,8 @@ export const CreditSalesList: React.FC = () => {
   const [paymentKey, setPaymentKey] = useState<string | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentDate, setPaymentDate] = useState(today);
-  const [paymentMethod, setPaymentMethod] = useState<ReceiptPaymentMethod>("pix");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentSelectionMethod>("");
+  const [paymentMoneyPlace, setPaymentMoneyPlace] = useState<MoneyPlace | "">("");
   const [paymentCorrectionReason, setPaymentCorrectionReason] = useState("");
   const [correctionModal, setCorrectionModal] =
     useState<CorrectionModalRequest | null>(null);
@@ -232,7 +239,8 @@ export const CreditSalesList: React.FC = () => {
     setExpandedKey(group.key);
     setPaymentAmount(moneyCentsToInput(group.totalRemainingCents));
     setPaymentDate(today);
-    setPaymentMethod("pix");
+    setPaymentMethod("");
+    setPaymentMoneyPlace("");
     setPaymentCorrectionReason("");
     setFeedback(null);
   };
@@ -242,6 +250,8 @@ export const CreditSalesList: React.FC = () => {
     setFeedback(null);
     try {
       const amountCents = parseMoneyToCents(paymentAmount);
+      const placeError = paymentSelectionError(paymentMethod, paymentMoneyPlace);
+      if (placeError) throw new Error(placeError);
       const locked = isLocked(paymentDate);
       if (locked && paymentCorrectionReason.trim().length < 3) {
         throw new Error(
@@ -253,7 +263,8 @@ export const CreditSalesList: React.FC = () => {
         customerName: group.customerName,
         amountCents,
         dateCivil: paymentDate,
-        paymentMethod,
+        paymentMethod: paymentMethod as ReceiptPaymentMethod,
+        moneyPlace: moneyPlaceForSelection(paymentMethod, paymentMoneyPlace),
         correction: locked
           ? { reason: paymentCorrectionReason.trim() }
           : undefined,
@@ -729,24 +740,18 @@ export const CreditSalesList: React.FC = () => {
                               required
                             />
                           </div>
-                          <div>
-                            <label className="fm-field-label" htmlFor={`pay-method-${group.key}`}>
-                              Recebido via
-                            </label>
-                            <select
-                              id={`pay-method-${group.key}`}
-                              value={paymentMethod}
-                              onChange={(e) =>
-                                setPaymentMethod(e.target.value as ReceiptPaymentMethod)
-                              }
-                            >
-                              {RECEIPT_METHODS.map((method) => (
-                                <option key={method} value={method}>
-                                  {PAYMENT_METHOD_LABELS[method]}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
+                          <PaymentPlaceField
+                            id={`pay-method-${group.key}`}
+                            label="Como o dinheiro entrou? *"
+                            method={paymentMethod}
+                            onMethodChange={setPaymentMethod}
+                            moneyPlace={paymentMoneyPlace}
+                            onMoneyPlaceChange={setPaymentMoneyPlace}
+                            suggestion={paymentSuggestionForText(
+                              `${group.customerName} ${group.openSales.map((s) => s.description ?? "").join(" ")}`,
+                              settings.placeRules
+                            )}
+                          />
                         </div>
                         {isLocked(paymentDate) && (
                           <CorrectionReasonField
@@ -780,7 +785,11 @@ export const CreditSalesList: React.FC = () => {
                           <button
                             type="submit"
                             className="fm-btn fm-btn-green"
-                            disabled={busy === `pay-${group.key}` || !!allocationError}
+                            disabled={
+                              busy === `pay-${group.key}` ||
+                              !!allocationError ||
+                              paymentSelectionError(paymentMethod, paymentMoneyPlace) !== null
+                            }
                           >
                             {busy === `pay-${group.key}` ? "Registrando…" : "Confirmar pagamento"}
                           </button>

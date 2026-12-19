@@ -312,7 +312,9 @@ export function buildTimeline(
           ? "Depósito"
           : transfer.kind === "liquidacao"
             ? "Maquininha caiu"
-            : "Transferência",
+            : transfer.kind === "ajuste_inicial"
+              ? "Ajuste inicial"
+              : "Transferência",
       title: transfer.label,
       subtitle: [
         `${MONEY_PLACE_LABELS[transfer.fromPlace]} → ${MONEY_PLACE_LABELS[transfer.toPlace]}`,
@@ -330,7 +332,7 @@ export function buildTimeline(
       paymentMethodLabel: placeLabel(transfer.toPlace),
       place: transfer.kind === "liquidacao" ? "maquininha" : transfer.toPlace,
       filterPlaces: [transfer.fromPlace, transfer.toPlace],
-      searchText: `${transfer.label} transferência depósito liquidação ${transfer.note ?? ""}`,
+      searchText: `${transfer.label} transferência depósito liquidação ajuste inicial ${transfer.note ?? ""}`,
       moneyTransfer: transfer,
       sortStamp: transfer.createdAt ? transfer.createdAt.getTime() : 0,
     });

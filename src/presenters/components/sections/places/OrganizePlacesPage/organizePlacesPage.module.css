@@ -190,6 +190,39 @@
   margin: 0;
 }
 
+.baselinePreview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.baselineConfirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text-1);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.baselineConfirm p {
+  margin: 0;
+}
+
+.reconciliation {
+  margin-top: var(--s-4);
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--border);
+}
+
 @media (max-width: 480px) {
   .placeButtons {
     grid-template-columns: repeat(3, 1fr);

@@ -12,8 +12,9 @@ import {
   CorrectionReasonField,
 } from "../../closing/CorrectionReason";
 import { ORDER_STATUS_LABELS } from "../../../../../domain/entities/GraphicOrder";
-import { PAYMENT_METHOD_LABELS, type PaymentMethod } from "../../../../../domain/entities/Transaction";
 import type { ReceiptPaymentMethod } from "../../../../../domain/entities/CreditPayment";
+import type { MoneyPlace } from "../../../../../domain/entities/MoneyTransfer";
+import { paymentSuggestionForText } from "../../../../../domain/services/organizePlaces";
 import { FiadoCharge } from "../../../../../domain/entities/FiadoCharge";
 import { formatCivilDate, todayCivilDate } from "../../../../../domain/civilDate";
 import {
@@ -41,10 +42,14 @@ import { formatCount } from "../../../../../utils/formatNumber";
 import { CreateCustomerForm } from "../CreateCustomerForm";
 import { EmptyState } from "../../../shared/EmptyState";
 import { DateField } from "../../../shared/DateField";
+import { PaymentPlaceField } from "../../../shared/PaymentPlaceField";
+import {
+  moneyPlaceForSelection,
+  paymentSelectionError,
+  type PaymentSelectionMethod,
+} from "../../../shared/PaymentPlaceField/paymentSelection";
 import styles from "./customersList.module.css";
 import { FaUserPlus, FaWhatsapp } from "react-icons/fa6";
-
-const RECEIPT_METHODS: ReceiptPaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
 
 export const CustomersList: React.FC = () => {
   const { customers, deleteCustomer } = useCustomer();
@@ -66,7 +71,8 @@ export const CustomersList: React.FC = () => {
   const [paymentCustomerId, setPaymentCustomerId] = useState<string | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentDate, setPaymentDate] = useState(today);
-  const [paymentMethod, setPaymentMethod] = useState<ReceiptPaymentMethod>("pix");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentSelectionMethod>("");
+  const [paymentMoneyPlace, setPaymentMoneyPlace] = useState<MoneyPlace | "">("");
   const [paymentCorrectionReason, setPaymentCorrectionReason] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
@@ -176,7 +182,8 @@ export const CustomersList: React.FC = () => {
     setExpandedId(customer.id!);
     setPaymentAmount(moneyCentsToInput(group.totalRemainingCents));
     setPaymentDate(today);
-    setPaymentMethod("pix");
+    setPaymentMethod("");
+    setPaymentMoneyPlace("");
     setPaymentCorrectionReason("");
     setFeedback(null);
   };
@@ -186,6 +193,8 @@ export const CustomersList: React.FC = () => {
     setFeedback(null);
     try {
       const amountCents = parseMoneyToCents(paymentAmount);
+      const placeError = paymentSelectionError(paymentMethod, paymentMoneyPlace);
+      if (placeError) throw new Error(placeError);
       const locked = isLocked(paymentDate);
       if (locked && paymentCorrectionReason.trim().length < 3) {
         throw new Error(
@@ -197,7 +206,8 @@ export const CustomersList: React.FC = () => {
         customerName: group.customerName,
         amountCents,
         dateCivil: paymentDate,
-        paymentMethod,
+        paymentMethod: paymentMethod as ReceiptPaymentMethod,
+        moneyPlace: moneyPlaceForSelection(paymentMethod, paymentMoneyPlace),
         correction: locked
           ? { reason: paymentCorrectionReason.trim() }
           : undefined,
@@ -462,24 +472,18 @@ export const CustomersList: React.FC = () => {
                               required
                             />
                           </div>
-                          <div>
-                            <label className="fm-field-label" htmlFor={`cust-pay-method-${customer.id}`}>
-                              Recebido via
-                            </label>
-                            <select
-                              id={`cust-pay-method-${customer.id}`}
-                              value={paymentMethod}
-                              onChange={(e) =>
-                                setPaymentMethod(e.target.value as ReceiptPaymentMethod)
-                              }
-                            >
-                              {RECEIPT_METHODS.map((method) => (
-                                <option key={method} value={method}>
-                                  {PAYMENT_METHOD_LABELS[method as PaymentMethod]}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
+                          <PaymentPlaceField
+                            id={`cust-pay-method-${customer.id}`}
+                            label="Como o dinheiro entrou? *"
+                            method={paymentMethod}
+                            onMethodChange={setPaymentMethod}
+                            moneyPlace={paymentMoneyPlace}
+                            onMoneyPlaceChange={setPaymentMoneyPlace}
+                            suggestion={paymentSuggestionForText(
+                              `${group.customerName} ${group.openSales.map((s) => s.description ?? "").join(" ")}`,
+                              settings.placeRules
+                            )}
+                          />
                         </div>
                         {isLocked(paymentDate) && (
                           <CorrectionReasonField
@@ -513,7 +517,11 @@ export const CustomersList: React.FC = () => {
                           <button
                             type="submit"
                             className="fm-btn fm-btn-green"
-                            disabled={busy === `pay-${group.key}` || !!allocationError}
+                            disabled={
+                              busy === `pay-${group.key}` ||
+                              !!allocationError ||
+                              paymentSelectionError(paymentMethod, paymentMoneyPlace) !== null
+                            }
                           >
                             {busy === `pay-${group.key}` ? "Registrando…" : "Confirmar pagamento"}
                           </button>

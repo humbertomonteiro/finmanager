@@ -15,7 +15,11 @@ export function isMoneyPlace(value: unknown): value is MoneyPlace {
   return value === "gaveta" || value === "conta" || value === "maquininha";
 }
 
-export type MoneyTransferKind = "deposito" | "liquidacao" | "transferencia";
+export type MoneyTransferKind =
+  | "deposito"
+  | "liquidacao"
+  | "transferencia"
+  | "ajuste_inicial";
 
 export type MoneyTransferStatus = "active" | "reversed";
 
@@ -84,6 +88,9 @@ export class MoneyTransfer {
     if (this.props.kind === "deposito" && this.props.fromPlace !== "gaveta") {
       throw new Error("Depósito sai sempre da gaveta.");
     }
+    if (this.props.kind !== "liquidacao" && this.feeCents !== 0) {
+      throw new Error("Só a liquidação da maquininha tem taxa.");
+    }
   }
 
   get id() { return this.props.id; }
@@ -108,6 +115,7 @@ export class MoneyTransfer {
   get label(): string {
     if (this.props.kind === "deposito") return "Depósito na conta";
     if (this.props.kind === "liquidacao") return "Maquininha caiu na conta";
+    if (this.props.kind === "ajuste_inicial") return "Ajuste inicial dos lugares";
     return `Transferência ${MONEY_PLACE_LABELS[this.props.fromPlace]} → ${MONEY_PLACE_LABELS[this.props.toPlace]}`;
   }
 

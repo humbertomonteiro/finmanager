@@ -1,4 +1,4 @@
-import { assertCivilDate, todayCivilDate } from "../civilDate";
+import { assertCivilDate, civilDateFromInstant, todayCivilDate } from "../civilDate";
 import { formatMoneyCents } from "../money";
 
 export type OrderStatus =
@@ -214,7 +214,7 @@ export class GraphicOrder {
   /** Dia civil em que o pedido foi criado (para validar datas de pagamento). */
   get createdCivil(): string {
     return this.props.createdAt
-      ? this.props.createdAt.toISOString().slice(0, 10)
+      ? civilDateFromInstant(this.props.createdAt)
       : todayCivilDate();
   }
 

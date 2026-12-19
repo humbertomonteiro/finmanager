@@ -170,6 +170,12 @@ describe("botão '+' → Produto", () => {
     );
     expect(screen.getAllByText("R$ 15,00").length).toBeGreaterThan(0);
 
+    // Registro certinho: a forma de pagamento é escolhida antes de salvar.
+    fireEvent.change(screen.getByLabelText(/Como o dinheiro entrou/), {
+      target: { value: "pix" },
+    });
+    expect(screen.getByText(/Vai para:/)).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "Criar Transação" }));
     await waitFor(() =>
       expect(mocks.createTransaction).toHaveBeenCalledTimes(1)
@@ -180,5 +186,6 @@ describe("botão '+' → Produto", () => {
     expect(tx.items[0].quantity).toBe(1);
     expect(tx.items[0].unitPriceCents).toBe(1500);
     expect(tx.valueCents).toBe(1500);
+    expect(tx.paymentMethod).toBe("pix");
   });
 });

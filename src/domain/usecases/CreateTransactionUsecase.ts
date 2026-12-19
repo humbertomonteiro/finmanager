@@ -4,6 +4,7 @@ import type {
 } from "../interfaces/TransactionRepositoryInterface";
 import { Transaction, TRANSACTION_TYPES } from "../entities/Transaction";
 import type { CorrectionInput } from "../services/cashClosing";
+import { assertNewTransactionPaymentPlace } from "../services/moneyPlaces";
 
 export class CreateTransactionUsecase {
   constructor(private readonly transactionRepository: ITransactionRepository) {}
@@ -16,6 +17,9 @@ export class CreateTransactionUsecase {
     if (!TRANSACTION_TYPES.includes(transaction.type)) {
       throw new Error("Tipo de transação inválido.");
     }
+    // Registro certinho daqui para frente: lançamento novo de
+    // dinheiro nasce com forma conhecida ou "outro" + lugar escolhido.
+    assertNewTransactionPaymentPlace(transaction);
 
     // Acréscimo de fiado: aplicado uma única vez sobre a base
     // (subtotal − desconto), para venda e serviço fiado novos, com o
