@@ -106,6 +106,77 @@ export class MoneyTransferRepository implements IMoneyTransferRepository {
     });
   }
 
+  async createMany(
+    inputs: CreateMoneyTransferInput[],
+    correction?: CorrectionInput
+  ): Promise<MoneyTransfer[]> {
+    if (inputs.length === 0) return [];
+    const uid = requireUid(this.getUid);
+    const transfers = inputs.map((input) => {
+      const ref = doc(collection(db, this.collectionName));
+      return new MoneyTransfer({
+        id: ref.id,
+        userId: uid,
+        kind: input.kind,
+        fromPlace: input.fromPlace,
+        toPlace: input.toPlace,
+        amountCents: input.amountCents,
+        feeCents: input.feeCents ?? 0,
+        date: input.dateCivil,
+        note: input.note,
+        sourceKind: input.sourceKind,
+        sourceId: input.sourceId,
+        status: "active",
+      });
+    });
+
+    const dates = [...new Set(transfers.map((t) => t.dateCivil))];
+    const guard = await guardLock(uid, dates, correction);
+    let plan: CorrectionPlan | null = null;
+    if (guard.locked) {
+      let entriesAfter = await loadCashEntries(uid);
+      for (const transfer of transfers) {
+        entriesAfter = withMoneyTransferChange(entriesAfter, transfer);
+      }
+      const allInitialAdjustment = transfers.every(
+        (t) => t.kind === "ajuste_inicial"
+      );
+      plan = buildCorrectionPlan(uid, guard.state, {
+        reason: guard.reason!,
+        action: "transferencia_registrada",
+        summary: allInitialAdjustment
+          ? "Ajuste inicial dos lugares"
+          : "Movimentações registradas",
+        changes: transfers.flatMap((transfer) => [
+          moneyChange("Valor movimentado", null, transfer.amountCents),
+          textChange("Movimentação", null, transfer.label),
+        ]),
+        affectedDates: dates,
+        targets: transfers.map((t) => ({
+          collection: this.collectionName,
+          id: t.id!,
+        })),
+        entriesAfter,
+      });
+    }
+
+    return runTransaction(db as Firestore, async (firestoreTx) => {
+      if (plan) await readCorrectionPlan(firestoreTx, uid, plan);
+      for (const transfer of transfers) {
+        firestoreTx.set(
+          doc(db, this.collectionName, transfer.id!),
+          moneyTransferToFirestore(
+            transfer,
+            uid,
+            plan ? { correctionId: plan.correctionId } : undefined
+          )
+        );
+      }
+      if (plan) writeCorrectionPlan(firestoreTx, plan);
+      return transfers;
+    });
+  }
+
   async reverse(
     transferId: string,
     correction?: CorrectionInput
@@ -150,6 +221,76 @@ export class MoneyTransferRepository implements IMoneyTransferRepository {
       );
       if (plan) writeCorrectionPlan(firestoreTx, plan);
       return transfer;
+    });
+  }
+
+  async reverseMany(
+    transferIds: string[],
+    correction?: CorrectionInput
+  ): Promise<MoneyTransfer[]> {
+    const uniqueIds = [...new Set(transferIds.filter(Boolean))];
+    if (uniqueIds.length === 0) return [];
+    const uid = requireUid(this.getUid);
+
+    const all = await this.getAll();
+    const existing = uniqueIds.map((id) => {
+      const found = all.find((t) => t.id === id);
+      if (!found) throw new Error("Movimentação não encontrada.");
+      if (!found.isActive) throw new Error("Uma das movimentações já foi desfeita.");
+      return found;
+    });
+
+    const dates = [...new Set(existing.map((t) => t.dateCivil))];
+    const guard = await guardLock(uid, dates, correction);
+    let plan: CorrectionPlan | null = null;
+    if (guard.locked) {
+      let entriesAfter = await loadCashEntries(uid);
+      for (const transfer of existing) {
+        const reversed = new MoneyTransfer(transfer.toDTO());
+        reversed.markReversed();
+        entriesAfter = withMoneyTransferChange(entriesAfter, reversed);
+      }
+      plan = buildCorrectionPlan(uid, guard.state, {
+        reason: guard.reason!,
+        action: "transferencia_desfeita",
+        summary: "Movimentações desfeitas",
+        changes: existing.map((transfer) =>
+          moneyChange("Valor movimentado", transfer.amountCents, null)
+        ),
+        affectedDates: dates,
+        targets: existing.map((t) => ({
+          collection: this.collectionName,
+          id: t.id!,
+        })),
+        entriesAfter,
+      });
+    }
+
+    return runTransaction(db as Firestore, async (firestoreTx) => {
+      const refs = uniqueIds.map((id) => doc(db, this.collectionName, id));
+      const snaps = [];
+      for (const ref of refs) {
+        snaps.push(await firestoreTx.get(ref));
+      }
+      if (plan) await readCorrectionPlan(firestoreTx, uid, plan);
+      const reversedTransfers: MoneyTransfer[] = [];
+      snaps.forEach((snap, index) => {
+        if (!snap.exists()) throw new Error("Movimentação não encontrada.");
+        assertOwned(snap.data(), uid);
+        const transfer = moneyTransferFromFirestore(snap.data(), uniqueIds[index]);
+        transfer.markReversed();
+        firestoreTx.set(
+          refs[index],
+          moneyTransferToFirestore(
+            transfer,
+            uid,
+            plan ? { correctionId: plan.correctionId } : undefined
+          )
+        );
+        reversedTransfers.push(transfer);
+      });
+      if (plan) writeCorrectionPlan(firestoreTx, plan);
+      return reversedTransfers;
     });
   }
 }

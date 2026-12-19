@@ -448,7 +448,7 @@ service cloud.firestore {
       // Movimentação entre lugares do dinheiro (depósito, liquidação da
       // maquininha, transferência): não é venda nova; a taxa só existe
       // na liquidação e o bruto é líquido + taxa.
-      return data.kind in ['deposito', 'liquidacao', 'transferencia']
+      return data.kind in ['deposito', 'liquidacao', 'transferencia', 'ajuste_inicial']
         && data.fromPlace in ['gaveta', 'conta', 'maquininha']
         && data.toPlace in ['gaveta', 'conta', 'maquininha']
         && data.fromPlace != data.toPlace

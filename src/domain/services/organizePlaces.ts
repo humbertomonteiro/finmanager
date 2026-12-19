@@ -4,7 +4,13 @@ import { OrderPayment } from "../entities/OrderPayment";
 import type { PlaceRule } from "../entities/ShopSettings";
 import { Transaction } from "../entities/Transaction";
 import { normalizeNameKey } from "./fiado";
-import { effectivePlaceOf, type MoneyEntries } from "./moneyPlaces";
+import {
+  computePlaceBalances,
+  effectivePlaceOf,
+  placeOfMethod,
+  type MoneyEntries,
+  type PlaceBalances,
+} from "./moneyPlaces";
 
 /**
  * "Organizar lugares": classifica em lote os movimentos antigos cujo
@@ -91,6 +97,32 @@ export interface PlaceAssignment {
   previousAssignedAt?: Date;
 }
 
+/**
+ * Prévia do "começar do zero por Pix": tudo que hoje está sem lugar
+ * vai para a Conta de uma vez; quem já tem lugar (forma explícita ou
+ * classificação manual) não é tocado.
+ */
+export interface PixBaselinePreview {
+  entries: OrganizableEntry[];
+  assignments: PlaceAssignment[];
+  /** Movimentos sem lugar que serão colocados na Conta. */
+  movementCount: number;
+  /** Documentos tocados (um documento pode ter mais de um movimento). */
+  documentCount: number;
+  /** Entradas sem lugar (positivo), em centavos. */
+  inflowCents: number;
+  /** Saídas sem lugar (positivo), em centavos. */
+  outflowCents: number;
+  /** Líquido sem lugar (entradas − saídas), em centavos. */
+  netCents: number;
+  /** Movimentos que já têm lugar e não serão alterados. */
+  alreadyPlacedCount: number;
+  /** Desses, os com forma de pagamento explícita (Pix/dinheiro/cartão). */
+  explicitMethodCount: number;
+  balancesBefore: PlaceBalances;
+  balancesAfter: PlaceBalances;
+}
+
 // ── Sinais da descrição ───────────────────────────────────────────────
 
 interface KeywordSignal {
@@ -166,6 +198,45 @@ export function suggestPlaceForText(text: string): PlaceSuggestion | null {
     keyword: signal.ruleKeyword,
     reason: signal.reason,
   };
+}
+
+export interface PaymentSuggestion {
+  method: "pix" | "dinheiro" | "cartao" | "outro";
+  place: MoneyPlace;
+  reason: string;
+}
+
+/**
+ * Sugestão completa (forma + lugar) para um recebimento novo: primeiro
+ * os sinais conhecidos da descrição; depois, as regras guardadas pela
+ * usuária (que viram "outro" + lugar). A interface mostra a sugestão
+ * e só aplica com um toque.
+ */
+export function paymentSuggestionForText(
+  text: string,
+  rules: PlaceRule[] = []
+): PaymentSuggestion | null {
+  const signal = suggestPlaceForText(text);
+  if (signal) {
+    const method =
+      signal.keyword === "pix"
+        ? "pix"
+        : signal.keyword === "cartao"
+          ? "cartao"
+          : signal.keyword === "dinheiro"
+            ? "dinheiro"
+            : "outro";
+    return { method, place: signal.place, reason: signal.reason };
+  }
+  const ruledPlace = placeFromRules(text, "outro", rules);
+  if (ruledPlace) {
+    return {
+      method: "outro",
+      place: ruledPlace,
+      reason: "Uma regra guardada reconheceu esta descrição.",
+    };
+  }
+  return null;
 }
 
 // ── Coleta dos movimentos ─────────────────────────────────────────────
@@ -341,6 +412,40 @@ export function organizeProgress(entries: MoneyEntries): OrganizeProgress {
     organizedCount: movements.length - unorganized.length,
     unorganizedCount: unorganized.length,
     unorganizedNetCents: unorganized.reduce((sum, m) => sum + m.signedCents, 0),
+  };
+}
+
+/**
+ * Prepara o baseline por Pix sem gravar nada: atribuições de todos os
+ * movimentos "não informado" para a Conta, com os saldos de antes e
+ * depois. Desfazer usa `restoreAssignments` com estas atribuições.
+ */
+export function pixBaselinePreview(entries: MoneyEntries): PixBaselinePreview {
+  const movements = collectMoneyMovements(entries);
+  const unorganized = movements.filter(
+    (movement) => movementPlace(movement) === "nao_informado"
+  );
+  const assignments = planAssignments(unorganized, "conta");
+  const balancesBefore = computePlaceBalances(entries);
+  const balancesAfter = computePlaceBalances(applyAssignments(entries, assignments));
+  return {
+    entries: unorganized,
+    assignments,
+    movementCount: unorganized.length,
+    documentCount: assignments.length,
+    inflowCents: unorganized
+      .filter((m) => m.signedCents > 0)
+      .reduce((sum, m) => sum + m.signedCents, 0),
+    outflowCents: unorganized
+      .filter((m) => m.signedCents < 0)
+      .reduce((sum, m) => sum - m.signedCents, 0),
+    netCents: unorganized.reduce((sum, m) => sum + m.signedCents, 0),
+    alreadyPlacedCount: movements.length - unorganized.length,
+    explicitMethodCount: movements.filter(
+      (m) => placeOfMethod(m.paymentMethod) !== "nao_informado"
+    ).length,
+    balancesBefore,
+    balancesAfter,
   };
 }
 

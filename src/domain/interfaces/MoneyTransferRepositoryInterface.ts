@@ -21,6 +21,16 @@ export interface CreateMoneyTransferInput {
 export interface IMoneyTransferRepository {
   getAll(): Promise<MoneyTransfer[]>;
   create(input: CreateMoneyTransferInput): Promise<MoneyTransfer>;
+  /** Cria várias movimentações numa transação só (ajuste inicial). */
+  createMany(
+    inputs: CreateMoneyTransferInput[],
+    correction?: CorrectionInput
+  ): Promise<MoneyTransfer[]>;
   /** Desfaz a movimentação (o histórico fica, o efeito some). */
   reverse(transferId: string, correction?: CorrectionInput): Promise<MoneyTransfer>;
+  /** Desfaz várias movimentações numa transação só. */
+  reverseMany(
+    transferIds: string[],
+    correction?: CorrectionInput
+  ): Promise<MoneyTransfer[]>;
 }

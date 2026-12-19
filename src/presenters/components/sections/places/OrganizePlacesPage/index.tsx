@@ -20,6 +20,7 @@ import {
   collectUnorganized,
   groupUnorganized,
   organizeProgress,
+  pixBaselinePreview,
   planAssignments,
   type OrganizableEntry,
   type OrganizeGroup,
@@ -29,6 +30,7 @@ import { formatCurrency } from "../../../../../utils/formatCurrency";
 import { formatCount } from "../../../../../utils/formatNumber";
 import { errorMessage } from "../../../../../utils/errorMessage";
 import { CollapsibleSection } from "../../../shared/CollapsibleSection";
+import { PlaceReconciliationPanel } from "../PlaceReconciliationPanel";
 import { EmptyState } from "../../../shared/EmptyState";
 import { TransactionDetails } from "../../transaction/TransactionDetails";
 import type { ActiveViewProps, EditingData } from "../../../../pages/Dashboard";
@@ -69,6 +71,7 @@ export const OrganizePlacesPage: React.FC<OrganizePlacesPageProps> = ({
   const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [visibleOneByOne, setVisibleOneByOne] = useState(ONE_BY_ONE_PAGE);
+  const [baselineConfirming, setBaselineConfirming] = useState(false);
 
   const entries = useMemo(
     () => ({ transactions, creditPayments, orderPayments, moneyTransfers }),
@@ -78,6 +81,7 @@ export const OrganizePlacesPage: React.FC<OrganizePlacesPageProps> = ({
   const unorganized = useMemo(() => collectUnorganized(entries), [entries]);
   const groups = useMemo(() => groupUnorganized(unorganized), [unorganized]);
   const balances = useMemo(() => computePlaceBalances(entries), [entries]);
+  const baseline = useMemo(() => pixBaselinePreview(entries), [entries]);
 
   const visibleGroups = groups.filter((group) => !skippedGroups.has(group.id));
 
@@ -160,6 +164,30 @@ export const OrganizePlacesPage: React.FC<OrganizePlacesPageProps> = ({
 
   const applyEntry = (entry: OrganizableEntry, place: MoneyPlace) =>
     applyTo([entry], place, `“${entry.title}” foi para ${MONEY_PLACE_LABELS[place]}.`);
+
+  /** "Começar do zero por Pix": todo o histórico sem lugar vai para a Conta. */
+  const applyBaseline = async () => {
+    if (baseline.assignments.length === 0 || applyingKey) return;
+    setApplyingKey("baseline");
+    setFeedback(null);
+    try {
+      await assignPlaces(baseline.assignments);
+      setLastAction({
+        assignments: baseline.assignments,
+        label: `${formatCount(baseline.movementCount)} ${baseline.movementCount === 1 ? "movimentação colocada" : "movimentações colocadas"} na Conta (Pix).`,
+      });
+      setBaselineConfirming(false);
+      setFeedback({
+        message:
+          "Pronto: tudo está na Conta. Agora ajuste para o dinheiro de hoje aqui embaixo — conte a Gaveta, a Conta e a Maquininha.",
+        ok: true,
+      });
+    } catch (error) {
+      handleError(error);
+    } finally {
+      setApplyingKey(null);
+    }
+  };
 
   const undoLast = async () => {
     if (!lastAction || applyingKey) return;
@@ -285,6 +313,117 @@ export const OrganizePlacesPage: React.FC<OrganizePlacesPageProps> = ({
         )}
       </section>
 
+      {baseline.movementCount > 0 && (
+        <section className={styles.card} aria-label="Começar do zero por Pix">
+          <h3 className={styles.doneTitle}>Jeito mais fácil: começar do zero por Pix</h3>
+          <p className={styles.cardSub}>
+            Em vez de classificar lançamento por lançamento, coloque todo o
+            histórico sem lugar na Conta de uma vez. Depois você acerta a
+            Gaveta e a Maquininha com movimentações de hoje, até bater com o
+            dinheiro que tem agora.
+          </p>
+          <div className={styles.baselinePreview}>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Movimentações sem lugar</span>
+              <span className="fm-kv-value">
+                {formatCount(baseline.movementCount)} em{" "}
+                {formatCount(baseline.documentCount)}{" "}
+                {baseline.documentCount === 1 ? "lançamento" : "lançamentos"}
+              </span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Entradas sem lugar</span>
+              <span className="fm-kv-value">{formatCurrency(baseline.inflowCents)}</span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Saídas sem lugar</span>
+              <span className="fm-kv-value">{formatCurrency(baseline.outflowCents)}</span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Resultado sem lugar</span>
+              <span className="fm-kv-value">{formatCurrency(baseline.netCents)}</span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Já têm lugar certo (não mudam)</span>
+              <span className="fm-kv-value">
+                {formatCount(baseline.alreadyPlacedCount)}{" "}
+                {baseline.alreadyPlacedCount === 1 ? "movimentação" : "movimentações"}
+              </span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Conta: hoje → depois</span>
+              <span className="fm-kv-value">
+                {formatCurrency(baseline.balancesBefore.contaCents)} →{" "}
+                {formatCurrency(baseline.balancesAfter.contaCents)}
+              </span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Não informado: hoje → depois</span>
+              <span className="fm-kv-value">
+                {formatCurrency(baseline.balancesBefore.naoInformadoCents)} →{" "}
+                {formatCurrency(baseline.balancesAfter.naoInformadoCents)}
+              </span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Saldo em caixa (total)</span>
+              <span className="fm-kv-value">
+                {formatCurrency(baseline.balancesAfter.totalCents)} — continua o mesmo
+              </span>
+            </div>
+          </div>
+          <p className="fm-hint">
+            {formatCount(baseline.alreadyPlacedCount)}{" "}
+            {baseline.alreadyPlacedCount === 1
+              ? "lançamento já tem lugar certo e não será alterado"
+              : "lançamentos já têm lugar certo e não serão alterados"}
+            {baseline.explicitMethodCount > 0
+              ? ` (${formatCount(baseline.explicitMethodCount)} com Pix, dinheiro ou cartão registrados)`
+              : ""}
+            .
+          </p>
+          {!baselineConfirming ? (
+            <div className="fm-actions">
+              <button
+                type="button"
+                className="fm-btn fm-btn-primary"
+                disabled={applyingKey !== null}
+                onClick={() => setBaselineConfirming(true)}
+              >
+                Colocar tudo na Conta (Pix)
+              </button>
+            </div>
+          ) : (
+            <div className={styles.baselineConfirm} role="alertdialog" aria-label="Confirmar colocar tudo na Conta">
+              <p>
+                Colocar {formatCount(baseline.movementCount)}{" "}
+                {baseline.movementCount === 1 ? "movimentação" : "movimentações"} na
+                Conta? Isso não muda valores nem datas — só diz que esse dinheiro
+                está na conta. Depois você ajusta com movimentações. Dá para
+                desfazer.
+              </p>
+              <div className="fm-actions">
+                <button
+                  type="button"
+                  className="fm-btn fm-btn-primary"
+                  disabled={applyingKey !== null}
+                  onClick={() => void applyBaseline()}
+                >
+                  {applyingKey === "baseline" ? "Colocando…" : "Sim, colocar tudo na Conta"}
+                </button>
+                <button
+                  type="button"
+                  className="fm-btn fm-btn-ghost"
+                  disabled={applyingKey !== null}
+                  onClick={() => setBaselineConfirming(false)}
+                >
+                  Voltar
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {progress.totalMovements === 0 ? (
         <section className={styles.card} aria-label="Nada para organizar">
           <EmptyState
@@ -315,6 +454,12 @@ export const OrganizePlacesPage: React.FC<OrganizePlacesPageProps> = ({
           <div className="fm-kv">
             <span className="fm-kv-label">Saldo em caixa (total)</span>
             <span className="fm-kv-value">{formatCurrency(balances.totalCents)}</span>
+          </div>
+          <div className={styles.reconciliation}>
+            <PlaceReconciliationPanel
+              balances={balances}
+              unorganizedCount={progress.unorganizedCount}
+            />
           </div>
         </section>
       ) : (

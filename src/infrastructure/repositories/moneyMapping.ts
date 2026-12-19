@@ -486,7 +486,9 @@ export function moneyTransferFromFirestore(
   id: string
 ): MoneyTransfer {
   const kind =
-    data.kind === "deposito" || data.kind === "liquidacao"
+    data.kind === "deposito" ||
+    data.kind === "liquidacao" ||
+    data.kind === "ajuste_inicial"
       ? data.kind
       : "transferencia";
   return new MoneyTransfer({

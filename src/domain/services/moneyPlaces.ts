@@ -61,6 +61,48 @@ export function placeLabel(place: MoneyPlace | "nao_informado"): string {
   return place === "nao_informado" ? "Não informado" : MONEY_PLACE_LABELS[place];
 }
 
+/**
+ * Erro de seleção de forma/lugar para um recebimento novo. Pix,
+ * dinheiro e cartão já dizem o lugar; "outro" só vale com o lugar
+ * escolhido à mão — nada novo nasce "não informado" em silêncio.
+ */
+export function receiptPlaceError(
+  paymentMethod: string | undefined,
+  moneyPlace: MoneyPlace | undefined
+): string | null {
+  if (!paymentMethod) {
+    return "Escolha como o dinheiro foi recebido: Pix, dinheiro, cartão ou outro.";
+  }
+  if (paymentMethod === "pix" || paymentMethod === "dinheiro" || paymentMethod === "cartao") {
+    return null;
+  }
+  if (paymentMethod === "outro") {
+    return moneyPlace
+      ? null
+      : "Escolha onde esse dinheiro ficou: Gaveta, Conta ou Maquininha.";
+  }
+  return "Escolha como o dinheiro foi recebido: Pix, dinheiro, cartão ou outro.";
+}
+
+export function assertReceiptPlace(
+  paymentMethod: string | undefined,
+  moneyPlace: MoneyPlace | undefined
+): void {
+  const error = receiptPlaceError(paymentMethod, moneyPlace);
+  if (error) throw new Error(error);
+}
+
+/**
+ * Trava dos lançamentos novos: todo movimento de dinheiro precisa de
+ * forma conhecida ou de "outro" com lugar escolhido. Fiado ainda não
+ * recebido não é movimento e fica fora da trava.
+ */
+export function assertNewTransactionPaymentPlace(transaction: Transaction): void {
+  if (transaction.type === "adjustment") return;
+  if (transaction.isCredit && transaction.paidAmountCents === 0) return;
+  assertReceiptPlace(transaction.paymentMethod, transaction.moneyPlace);
+}
+
 export interface PlaceBalances {
   gavetaCents: number;
   contaCents: number;

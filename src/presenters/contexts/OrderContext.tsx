@@ -19,6 +19,7 @@ import { todayCivilDate } from "../../domain/civilDate";
 import { useAuth } from "./AuthContext";
 import { useSettings } from "./SettingsContext";
 import { placeFromRules } from "../../domain/services/organizePlaces";
+import { assertReceiptPlace } from "../../domain/services/moneyPlaces";
 
 type OrderContextType = {
   orders: GraphicOrder[];
@@ -97,6 +98,7 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({
               ),
           }
         : undefined;
+      if (deposit) assertReceiptPlace(deposit.paymentMethod, deposit.moneyPlace);
       const result = await repository.create({ ...input, deposit });
       await fetchOrders();
       return result;
@@ -125,6 +127,7 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({
               placeRules
             )
           : undefined);
+      assertReceiptPlace(input.paymentMethod, moneyPlace);
       const payment = await repository.registerPayment(orderId, {
         ...input,
         moneyPlace,

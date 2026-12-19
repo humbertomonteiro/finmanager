@@ -26,6 +26,7 @@ import {
   placeFromRules,
 } from "../../domain/services/organizePlaces";
 import { isOpenCredit } from "../../domain/services/fiado";
+import { assertReceiptPlace } from "../../domain/services/moneyPlaces";
 
 type TransactionContextType = {
   transactions: Transaction[];
@@ -202,6 +203,7 @@ export const TransactionProvider: React.FC<{ children: React.ReactNode }> = ({
           input.paymentMethod,
           placeRules
         );
+      assertReceiptPlace(input.paymentMethod, moneyPlace);
       const payment = await deps.creditPaymentRepository.registerPayment({
         ...input,
         moneyPlace,

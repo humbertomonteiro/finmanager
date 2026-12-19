@@ -736,8 +736,12 @@ export function mergeTransactionEdit(
     date: edited.dateCivil,
     dueDate: edited.dueDateCivil,
     paymentMethod,
-    moneyPlace: methodDefinesPlace ? undefined : original.moneyPlace,
-    placeAssignedAt: methodDefinesPlace ? undefined : original.placeAssignedAt,
+    moneyPlace: methodDefinesPlace
+      ? undefined
+      : (edited.moneyPlace ?? original.moneyPlace),
+    placeAssignedAt: methodDefinesPlace
+      ? undefined
+      : (edited.placeAssignedAt ?? original.placeAssignedAt),
     isPaid: stillFullyPaid,
     paidAt: stillFullyPaid ? original.paidAtCivil ?? original.lastPaymentAtCivil : undefined,
     paidAmountCents,

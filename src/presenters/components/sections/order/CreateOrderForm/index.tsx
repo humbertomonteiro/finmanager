@@ -8,7 +8,8 @@ import { Customer } from "../../../../../domain/entities/Customer";
 import type { GraphicOrder, OrderItem } from "../../../../../domain/entities/GraphicOrder";
 import type { OrderPayment } from "../../../../../domain/entities/OrderPayment";
 import type { ReceiptPaymentMethod } from "../../../../../domain/entities/CreditPayment";
-import { PAYMENT_METHOD_LABELS } from "../../../../../domain/entities/Transaction";
+import type { MoneyPlace } from "../../../../../domain/entities/MoneyTransfer";
+import { paymentSuggestionForText } from "../../../../../domain/services/organizePlaces";
 import { addDaysCivil, todayCivilDate } from "../../../../../domain/civilDate";
 import {
   moneyCentsToInput,
@@ -21,6 +22,12 @@ import { PricingAssistant } from "../../pricing/PricingAssistant";
 import { useSettings } from "../../../../contexts/SettingsContext";
 import { laborCostCents } from "../../../../../domain/services/pricing";
 import { DateField } from "../../../shared/DateField";
+import { PaymentPlaceField } from "../../../shared/PaymentPlaceField";
+import {
+  moneyPlaceForSelection,
+  paymentSelectionError,
+  type PaymentSelectionMethod,
+} from "../../../shared/PaymentPlaceField/paymentSelection";
 import { rankRecentCustomerIds } from "../../../../../domain/services/customerSearch";
 import styles from "./createOrderForm.module.css";
 
@@ -51,8 +58,6 @@ interface CreateOrderFormProps {
   onClose: () => void;
   onSaved: (result: { order: GraphicOrder; payment?: OrderPayment }) => void;
 }
-
-const RECEIPT_METHODS: ReceiptPaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
 
 function itemsToRows(items: OrderItem[]): ItemRow[] {
   if (items.length === 0) return [{ description: "", quantity: "1", unitPrice: "" }];
@@ -134,7 +139,8 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
   const [withDeposit, setWithDeposit] = useState(false);
   const [depositAmount, setDepositAmount] = useState("");
   const [depositDate, setDepositDate] = useState(today);
-  const [depositMethod, setDepositMethod] = useState<ReceiptPaymentMethod>("pix");
+  const [depositMethod, setDepositMethod] = useState<PaymentSelectionMethod>("");
+  const [depositMoneyPlace, setDepositMoneyPlace] = useState<MoneyPlace | "">("");
   const [depositCorrectionReason, setDepositCorrectionReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -206,6 +212,10 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
       }
 
       const depositLocked = withDeposit && isLocked(depositDate);
+      if (withDeposit) {
+        const placeError = paymentSelectionError(depositMethod, depositMoneyPlace);
+        if (placeError) throw new Error(placeError);
+      }
       if (depositLocked && depositCorrectionReason.trim().length < 3) {
         throw new Error(
           "O sinal é de um dia fechado: escreva o motivo da correção para criar o pedido com sinal."
@@ -226,7 +236,8 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
           ? {
               amountCents: parseMoneyToCents(depositAmount),
               dateCivil: depositDate,
-              paymentMethod: depositMethod,
+              paymentMethod: depositMethod as ReceiptPaymentMethod,
+              moneyPlace: moneyPlaceForSelection(depositMethod, depositMoneyPlace),
               correction: depositLocked
                 ? { reason: depositCorrectionReason.trim() }
                 : undefined,
@@ -491,22 +502,18 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
                     required
                   />
                 </div>
-                <div>
-                  <label className="fm-field-label" htmlFor="order-deposit-method">
-                    Recebido via
-                  </label>
-                  <select
-                    id="order-deposit-method"
-                    value={depositMethod}
-                    onChange={(e) => setDepositMethod(e.target.value as ReceiptPaymentMethod)}
-                  >
-                    {RECEIPT_METHODS.map((method) => (
-                      <option key={method} value={method}>
-                        {PAYMENT_METHOD_LABELS[method]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <PaymentPlaceField
+                  id="order-deposit-method"
+                  label="Como o sinal entrou? *"
+                  method={depositMethod}
+                  onMethodChange={setDepositMethod}
+                  moneyPlace={depositMoneyPlace}
+                  onMoneyPlaceChange={setDepositMoneyPlace}
+                  suggestion={paymentSuggestionForText(
+                    `${selectedCustomer?.name ?? ""} ${title} ${notes}`,
+                    settings.placeRules
+                  )}
+                />
               </div>
             )}
             {withDeposit && isLocked(depositDate) && (
@@ -538,7 +545,15 @@ export const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
         <button type="button" className="fm-btn fm-btn-ghost" onClick={onClose}>
           Cancelar
         </button>
-        <button type="submit" className="fm-btn fm-btn-primary" disabled={saving}>
+        <button
+          type="submit"
+          className="fm-btn fm-btn-primary"
+          disabled={
+            saving ||
+            (withDeposit &&
+              paymentSelectionError(depositMethod, depositMoneyPlace) !== null)
+          }
+        >
           {saving
             ? "Salvando…"
             : editing

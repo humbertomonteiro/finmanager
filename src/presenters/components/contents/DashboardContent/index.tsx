@@ -63,6 +63,8 @@ import {
 import { useCustomer } from "../../../contexts/CustomerContext";
 import { CollapsibleSection } from "../../shared/CollapsibleSection";
 import { OrganizePlacesBanner } from "../../sections/places/OrganizePlacesBanner";
+import { PlaceReconciliationPanel } from "../../sections/places/PlaceReconciliationPanel";
+import { organizeProgress } from "../../../../domain/services/organizePlaces";
 import {
   buildTimeline,
   type TimelineEntry,
@@ -183,6 +185,10 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
   );
   const placeBalances = useMemo(
     () => computePlaceBalances(moneyEntries),
+    [moneyEntries]
+  );
+  const unorganizedCount = useMemo(
+    () => organizeProgress(moneyEntries).unorganizedCount,
     [moneyEntries]
   );
   const settlements = useMemo(
@@ -666,6 +672,12 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
         <OrganizePlacesBanner
           entries={moneyEntries}
           onOpen={() => handleActiveView("organize-places")}
+        />
+
+        <PlaceReconciliationPanel
+          balances={placeBalances}
+          unorganizedCount={unorganizedCount}
+          onOrganize={() => handleActiveView("organize-places")}
         />
 
         {pendingSettlements.length > 0 && (

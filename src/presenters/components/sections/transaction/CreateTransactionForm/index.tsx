@@ -9,9 +9,9 @@ import {
   Transaction,
   TransactionItem,
   TransactionType,
-  PAYMENT_METHOD_LABELS,
   type PaymentMethod,
 } from "../../../../../domain/entities/Transaction";
+import type { MoneyPlace } from "../../../../../domain/entities/MoneyTransfer";
 import { endOfMonthCivil, todayCivilDate } from "../../../../../domain/civilDate";
 import {
   calculateMarkupCents,
@@ -29,6 +29,13 @@ import {
 } from "../../product/ProductSearchInput";
 import { TransactionItemsList } from "../TransactionItemsList";
 import { DateField } from "../../../shared/DateField";
+import { PaymentPlaceField } from "../../../shared/PaymentPlaceField";
+import {
+  moneyPlaceForSelection,
+  paymentSelectionError,
+  type PaymentSelectionMethod,
+} from "../../../shared/PaymentPlaceField/paymentSelection";
+import { paymentSuggestionForText } from "../../../../../domain/services/organizePlaces";
 import { ActiveViewProps, type EditingData } from "../../../../pages/Dashboard";
 import styles from "./createTransactionForm.module.css";
 
@@ -66,9 +73,6 @@ interface Props {
   /** Motivo da correção já informado no fechamento. */
   correctionReason?: string;
 }
-
-const RECEIPT_METHODS: PaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
-const MONEY_METHODS: PaymentMethod[] = ["pix", "dinheiro", "cartao", "outro"];
 
 /** Tipos do painel de novo registro: transações + pedido + produto. */
 type RegisterType = TransactionType | "order" | "product";
@@ -165,7 +169,8 @@ export const CreateTransactionForm: React.FC<Props> = ({
     correctionReason ?? ""
   );
   const [dueTouched, setDueTouched] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("pix");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentSelectionMethod>("");
+  const [moneyPlace, setMoneyPlace] = useState<MoneyPlace | "">("");
   const [items, setItems] = useState<TransactionItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
     null
@@ -259,6 +264,21 @@ export const CreateTransactionForm: React.FC<Props> = ({
       : settings.creditMarkupPercentage;
   const markupPercentLabel = formatPercent(markupPercent, Number.isInteger(markupPercent) ? 0 : 1);
 
+  // Forma de pagamento explícita: fiado ainda não recebido não tem
+  // recebimento; todo o resto escolhe a forma e vê o lugar antes de salvar.
+  const showPaymentField = !(isCreditType && !editingPaidCredit);
+  const paymentError = showPaymentField
+    ? paymentSelectionError(paymentMethod, moneyPlace)
+    : null;
+  const paymentSuggestion = useMemo(
+    () =>
+      paymentSuggestionForText(
+        [description, selectedCustomer?.name ?? "", ...items.map((i) => i.name)].join(" "),
+        settings.placeRules
+      ),
+    [description, selectedCustomer, items, settings.placeRules]
+  );
+
   // Trava do dia fechado: vale a data do lançamento e, na edição, a
   // data original também.
   const lockedDates = [
@@ -277,7 +297,15 @@ export const CreateTransactionForm: React.FC<Props> = ({
       setDateCivil(transaction.dateCivil);
       setDueDateCivil(transaction.dueDateCivil ?? endOfMonthCivil(transaction.dateCivil));
       setDueTouched(true);
-      setPaymentMethod(transaction.paymentMethod);
+      setPaymentMethod(
+        transaction.paymentMethod === "pix" ||
+          transaction.paymentMethod === "dinheiro" ||
+          transaction.paymentMethod === "cartao" ||
+          transaction.paymentMethod === "outro"
+          ? transaction.paymentMethod
+          : ""
+      );
+      setMoneyPlace(transaction.moneyPlace ?? "");
       setValue(
         moneyCentsToInput(transaction.baseValueCents + transaction.discountCents)
       );
@@ -353,9 +381,8 @@ export const CreateTransactionForm: React.FC<Props> = ({
     setServiceCost("");
     setDueDateCivil(endOfMonthCivil(dateCivil));
     setDueTouched(false);
-    setPaymentMethod(
-      t === "credit_sale" || t === "credit_service" ? "fiado" : "pix"
-    );
+    setPaymentMethod("");
+    setMoneyPlace("");
     // Mantém o cliente ao trocar entre tipos que registram cliente.
     if (!["sale", "credit_sale", "service", "credit_service"].includes(t)) {
       setSelectedCustomer(null);
@@ -502,6 +529,16 @@ export const CreateTransactionForm: React.FC<Props> = ({
         throw new Error("Selecione ou cadastre um cliente para venda fiado.");
       }
 
+      if (paymentError) {
+        throw new Error(
+          type === "purchase" || type === "payment"
+            ? paymentMethod === "outro"
+              ? "Escolha de onde esse dinheiro saiu: Gaveta, Conta ou Maquininha."
+              : "Escolha como você pagou: Pix, dinheiro, cartão ou outro."
+            : paymentError
+        );
+      }
+
       if (formLocked && correctionReasonInput.trim().length < 3) {
         throw new Error(
           "Este lançamento é de um dia fechado: escreva o motivo da correção para salvar."
@@ -542,7 +579,16 @@ export const CreateTransactionForm: React.FC<Props> = ({
         items: hasProducts ? items : [],
         discountCents,
         date: dateCivil,
-        paymentMethod,
+        paymentMethod: showPaymentField
+          ? (paymentMethod as PaymentMethod)
+          : "fiado",
+        moneyPlace: showPaymentField
+          ? moneyPlaceForSelection(paymentMethod, moneyPlace)
+          : undefined,
+        placeAssignedAt:
+          showPaymentField && moneyPlaceForSelection(paymentMethod, moneyPlace)
+            ? new Date()
+            : undefined,
         serviceCostCents,
         customerName:
           hasCustomer && selectedCustomer ? selectedCustomer.name : undefined,
@@ -954,23 +1000,30 @@ export const CreateTransactionForm: React.FC<Props> = ({
                     </>
                   ) : (
                     <>
-                      <label className="fm-field-label" htmlFor="payment-method">
-                        {editingPaidCredit ? "Recebido via" : "Forma de pagamento *"}
-                      </label>
-                      <select
+                      <PaymentPlaceField
                         id="payment-method"
-                        value={paymentMethod}
-                        onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                      >
-                        {paymentMethod === "nao_informado" && (
-                          <option value="nao_informado">Não informado (registro antigo)</option>
-                        )}
-                        {(editingPaidCredit ? RECEIPT_METHODS : MONEY_METHODS).map((method) => (
-                          <option key={method} value={method}>
-                            {PAYMENT_METHOD_LABELS[method]}
-                          </option>
-                        ))}
-                      </select>
+                        label={
+                          editingPaidCredit
+                            ? "Recebido via *"
+                            : type === "purchase" || type === "payment"
+                              ? "Como você pagou? *"
+                              : "Como o dinheiro entrou? *"
+                        }
+                        method={paymentMethod}
+                        onMethodChange={setPaymentMethod}
+                        moneyPlace={moneyPlace}
+                        onMoneyPlaceChange={setMoneyPlace}
+                        direction={
+                          type === "purchase" || type === "payment" ? "out" : "in"
+                        }
+                        suggestion={paymentSuggestion}
+                      />
+                      {isEditing && transaction!.paymentMethod === "nao_informado" && (
+                        <p className="fm-hint">
+                          Registro antigo sem forma: escolha agora para ficar
+                          certinho.
+                        </p>
+                      )}
                     </>
                   )}
                 </div>
@@ -1083,7 +1136,8 @@ export const CreateTransactionForm: React.FC<Props> = ({
                   disabled={
                     loading ||
                     (hasProducts && items.length === 0) ||
-                    (needsValue && !parsedValueCents)
+                    (needsValue && !parsedValueCents) ||
+                    paymentError !== null
                   }
                 >
                   {saveLabel}
