@@ -11,6 +11,9 @@
   --surface-1: #12151d;
   --surface-2: #191e29;
   --surface-3: #212837;
+  /* Linha alternada (zebra) sobre surface-1: véu claro discreto que
+     pousa perto de surface-2; texto-2 mantém ≥ 9:1 sobre ela. */
+  --row-alt: rgba(255, 255, 255, 0.04);
   --border: rgba(255, 255, 255, 0.08);
   --border-2: rgba(255, 255, 255, 0.14);
 
@@ -783,6 +786,52 @@ button.fm-row:hover {
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
+}
+.fm-value-green {
+  color: var(--green);
+}
+.fm-value-red {
+  color: var(--red);
+}
+
+/* Lista com fundo zebra: linhas alternadas para acompanhar o olho
+   em listas de rótulo/valor (Detalhes do período). O respiro lateral
+   compensa a margem negativa e o texto segue alinhado ao bloco. */
+.fm-zebra {
+  margin: 0 calc(-1 * var(--s-2));
+}
+.fm-zebra > .fm-kv {
+  padding: 9px var(--s-2);
+  border-radius: var(--r-sm);
+}
+.fm-zebra > .fm-kv:nth-child(even) {
+  background: var(--row-alt);
+}
+/* Linha de total dentro da lista: fecha a soma do grupo. */
+.fm-zebra > .fm-kv-total {
+  border-top: 1px solid var(--border-2);
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
+}
+.fm-kv-total .fm-kv-label {
+  color: var(--text-1);
+  font-weight: 700;
+}
+.fm-kv-total .fm-kv-value {
+  font-weight: 700;
+}
+/* Linha do líquido: o número que fecha receitas − despesas. */
+.fm-zebra > .fm-kv-net {
+  background: var(--surface-3);
+  border-top: 1px solid var(--border-2);
+  margin-top: var(--s-1);
+}
+.fm-kv-net .fm-kv-label {
+  color: var(--text-1);
+  font-weight: 700;
+}
+.fm-kv-net .fm-kv-value {
+  font-size: 17px;
+  font-weight: 700;
 }
 
 /* Stepper de quantidade */

@@ -35,6 +35,9 @@ export interface FinancialSummary {
   cashCreditReceivedCents: number;
   capitalContributionsCents: number;
   cashOutflowCents: number;
+  /** Quebra das saídas de caixa: compras de mercadoria × pagamentos. */
+  cashPurchasesCents: number;
+  cashPaymentsCents: number;
   cashBalanceCents: number;
   // A receber (fiado em aberto, sobre todas as transações passadas)
   receivableCents: number;
@@ -88,6 +91,8 @@ export function summarizeTransactions(
   let cashCreditReceivedCents = 0;
   let capitalContributionsCents = 0;
   let cashOutflowCents = 0;
+  let cashPurchasesCents = 0;
+  let cashPaymentsCents = 0;
 
   let productGrossProfitCents = 0;
   let serviceGrossProfitCents = 0;
@@ -145,8 +150,12 @@ export function summarizeTransactions(
       else if (t.type === "service") cashServicesCents += t.valueCents;
       // Fiado entra no caixa pelos pagamentos (abaixo), nunca pelo total.
       else if (t.type === "aporte") capitalContributionsCents += t.valueCents;
-      else if (t.type === "purchase" || t.type === "payment") {
+      else if (t.type === "purchase") {
         cashOutflowCents += t.valueCents;
+        cashPurchasesCents += t.valueCents;
+      } else if (t.type === "payment") {
+        cashOutflowCents += t.valueCents;
+        cashPaymentsCents += t.valueCents;
       }
     }
   }
@@ -251,6 +260,8 @@ export function summarizeTransactions(
     cashCreditReceivedCents,
     capitalContributionsCents,
     cashOutflowCents,
+    cashPurchasesCents,
+    cashPaymentsCents,
     cashBalanceCents: cashInflowCents + capitalContributionsCents - cashOutflowCents,
     receivableCents,
     receivableCount: receivable.length,
@@ -278,4 +289,28 @@ export function summarizeTransactions(
     serviceTicketCents:
       serviceCount > 0 ? Math.round(serviceRevenueForTicket / serviceCount) : 0,
   };
+}
+
+/**
+ * Despesas do período em caixa: compras e pagamentos mais as taxas da
+ * maquininha já descontadas nas liquidações do período. É o mesmo total
+ * das "Saídas" das Métricas de Transações — as telas fecham entre si.
+ */
+export function periodExpensesCents(
+  summary: FinancialSummary,
+  periodFeesCents: number
+): number {
+  return summary.cashOutflowCents + periodFeesCents;
+}
+
+/**
+ * Líquido do período (caixa): recebido − despesas. Aporte é capital e
+ * fica fora do líquido; somando os aportes chega-se ao "Saldo do
+ * período" das Métricas (cashBalanceCents − taxas).
+ */
+export function periodNetCents(
+  summary: FinancialSummary,
+  periodFeesCents: number
+): number {
+  return summary.cashInflowCents - periodExpensesCents(summary, periodFeesCents);
 }

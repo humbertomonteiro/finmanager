@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { CreditPayment } from "../domain/entities/CreditPayment";
 import { Transaction } from "../domain/entities/Transaction";
-import { summarizeTransactions } from "../domain/services/FinancialSummary";
+import {
+  periodExpensesCents,
+  periodNetCents,
+  summarizeTransactions,
+} from "../domain/services/FinancialSummary";
 
 const saleItem = (quantity: number, unitPriceCents: number, unitCostCents?: number) => ({
   productId: "p1",
@@ -266,5 +270,74 @@ describe("caixa do fiado com pagamentos parciais", () => {
     expect(summary.grossProfitCents).toBe(3500);
     expect(summary.receivableCents).toBe(5500);
     expect(summary.cashCreditReceivedCents).toBe(0);
+  });
+});
+
+describe("despesas do período e líquido (Detalhes do período)", () => {
+  function buildWithExpenses(): Transaction[] {
+    return [
+      ...buildTransactions(),
+      // Despesa paga em dezembro.
+      new Transaction({
+        type: "payment",
+        valueCents: 8500,
+        description: "Aluguel da sala",
+        date: "2026-12-05",
+        paymentMethod: "dinheiro",
+      }),
+      new Transaction({
+        type: "payment",
+        valueCents: 3200,
+        description: "Material de limpeza",
+        date: "2026-12-08",
+        paymentMethod: "pix",
+      }),
+      // Despesa de novembro: fora do período de dezembro.
+      new Transaction({
+        type: "payment",
+        valueCents: 9999,
+        description: "Conta antiga",
+        date: "2026-11-15",
+        paymentMethod: "pix",
+      }),
+    ];
+  }
+
+  it("quebra as saídas de caixa em compras e pagamentos, somando o total", () => {
+    const december = summarizeTransactions(buildWithExpenses(), {
+      startCivil: "2026-12-01",
+      endCivil: "2026-12-31",
+    });
+    // Compra de estoque 13000 + despesas 8500 + 3200 (novembro fora).
+    expect(december.cashPurchasesCents).toBe(13000);
+    expect(december.cashPaymentsCents).toBe(11700);
+    expect(december.cashOutflowCents).toBe(24700);
+    expect(
+      december.cashPurchasesCents + december.cashPaymentsCents
+    ).toBe(december.cashOutflowCents);
+  });
+
+  it("líquido = recebido − despesas (com taxas); aportes fora, saldo fecha com as Métricas", () => {
+    const december = summarizeTransactions(buildWithExpenses(), {
+      startCivil: "2026-12-01",
+      endCivil: "2026-12-31",
+    });
+    const fees = 480;
+    // Caixa de dezembro: 10880 recebidos (venda, serviços, fiado recebido).
+    expect(december.cashInflowCents).toBe(10880);
+    expect(periodExpensesCents(december, fees)).toBe(24700 + fees);
+    expect(periodNetCents(december, fees)).toBe(10880 - 24700 - fees);
+    // Líquido + aportes = "Saldo do período" das Métricas (cashBalance − taxas).
+    expect(periodNetCents(december, fees) + december.capitalContributionsCents).toBe(
+      december.cashBalanceCents - fees
+    );
+  });
+
+  it("sem taxas, líquido é recebido − saídas", () => {
+    const all = summarizeTransactions(buildWithExpenses());
+    expect(periodNetCents(all, 0)).toBe(
+      all.cashInflowCents - all.cashOutflowCents
+    );
+    expect(periodExpensesCents(all, 0)).toBe(all.cashOutflowCents);
   });
 });

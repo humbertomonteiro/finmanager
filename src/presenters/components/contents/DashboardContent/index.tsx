@@ -40,13 +40,18 @@ import {
 import {
   addDaysCivil,
   civilDateToDate,
+  civilInPeriod,
   diffDaysCivil,
   formatCivilDate,
   startOfMonthCivil,
   todayCivilDate,
   type CivilPeriod,
 } from "../../../../domain/civilDate";
-import { summarizeTransactions } from "../../../../domain/services/FinancialSummary";
+import {
+  periodNetCents,
+  summarizeTransactions,
+} from "../../../../domain/services/FinancialSummary";
+import { PeriodDetailsBreakdown } from "./PeriodDetailsBreakdown";
 import {
   deliveryLabel,
   deliveryUrgency,
@@ -159,6 +164,20 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
         orderPayments
       ),
     [transactions, period, creditPayments, orders, orderPayments]
+  );
+  // Taxas da maquininha já descontadas nas liquidações do período —
+  // mesmo cálculo das Métricas de Transações, para as telas fecharem.
+  const periodFeesCents = useMemo(
+    () =>
+      moneyTransfers
+        .filter(
+          (t) =>
+            t.isActive &&
+            t.feeCents > 0 &&
+            civilInPeriod(t.dateCivil, periodBounds(period))
+        )
+        .reduce((sum, t) => sum + t.feeCents, 0),
+    [moneyTransfers, period]
   );
   const previousSummary = useMemo(() => {
     const bounds = previousPeriodBounds(period);
@@ -881,56 +900,58 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
         {/* Demais números do período, agrupados e recolhíveis */}
         <CollapsibleSection
           title="Detalhes do período"
-          summary={`Lucro ${formatCurrency(summary.grossProfitCents)}`}
+          summary={`Líquido ${formatCurrency(periodNetCents(summary, periodFeesCents))}`}
         >
+          <PeriodDetailsBreakdown
+            summary={summary}
+            periodFeesCents={periodFeesCents}
+          />
           <div className="fm-subhead">Resultado</div>
-          <div className="fm-kv">
-            <span className="fm-kv-label">Lucro bruto</span>
-            <span className="fm-kv-value">{formatCurrency(summary.grossProfitCents)}</span>
-          </div>
-          <div className="fm-kv">
-            <span className="fm-kv-label">Margem</span>
-            <span className="fm-kv-value">
-              {formatPercent(summary.grossMarginPercent)}
-              {unknownCosts > 0
-                ? ` · ${formatCount(unknownCosts)} sem custo informado`
-                : ""}
-            </span>
-          </div>
-          <div className="fm-subhead">Pedidos da gráfica</div>
-          <div className="fm-kv">
-            <span className="fm-kv-label">Pedidos entregues no período</span>
-            <span className="fm-kv-value">{formatCount(summary.orderCount)}</span>
-          </div>
-          <div className="fm-kv">
-            <span className="fm-kv-label">Recebido de pedidos</span>
-            <span className="fm-kv-value">{formatCurrency(summary.cashOrderReceivedCents)}</span>
-          </div>
-          <div className="fm-kv">
-            <span className="fm-kv-label">A receber de pedidos</span>
-            <span className="fm-kv-value">{formatCurrency(summary.orderReceivableCents)}</span>
-          </div>
-          <div className="fm-subhead">Vendas e serviços</div>
-          <div className="fm-kv">
-            <span className="fm-kv-label">Ticket médio (produto)</span>
-            <span className="fm-kv-value">{formatCurrency(summary.productTicketCents)}</span>
-          </div>
-          <div className="fm-kv">
-            <span className="fm-kv-label">Vendas de produto</span>
-            <span className="fm-kv-value">{formatCount(summary.productSaleCount)}</span>
-          </div>
-          <div className="fm-kv">
-            <span className="fm-kv-label">Serviços</span>
-            <span className="fm-kv-value">{formatCount(summary.serviceCount)}</span>
-          </div>
-          {summary.capitalContributionsCents > 0 && (
+          <div className="fm-zebra">
             <div className="fm-kv">
-              <span className="fm-kv-label">Aportes (capital)</span>
+              <span className="fm-kv-label">Lucro bruto</span>
+              <span className="fm-kv-value">{formatCurrency(summary.grossProfitCents)}</span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Margem</span>
               <span className="fm-kv-value">
-                {formatCurrency(summary.capitalContributionsCents)}
+                {formatPercent(summary.grossMarginPercent)}
+                {unknownCosts > 0
+                  ? ` · ${formatCount(unknownCosts)} sem custo informado`
+                  : ""}
               </span>
             </div>
-          )}
+          </div>
+          <div className="fm-subhead">Pedidos da gráfica</div>
+          <div className="fm-zebra">
+            <div className="fm-kv">
+              <span className="fm-kv-label">Pedidos entregues no período</span>
+              <span className="fm-kv-value">{formatCount(summary.orderCount)}</span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Recebido de pedidos</span>
+              <span className="fm-kv-value">{formatCurrency(summary.cashOrderReceivedCents)}</span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">A receber de pedidos</span>
+              <span className="fm-kv-value">{formatCurrency(summary.orderReceivableCents)}</span>
+            </div>
+          </div>
+          <div className="fm-subhead">Vendas e serviços</div>
+          <div className="fm-zebra">
+            <div className="fm-kv">
+              <span className="fm-kv-label">Ticket médio (produto)</span>
+              <span className="fm-kv-value">{formatCurrency(summary.productTicketCents)}</span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Vendas de produto</span>
+              <span className="fm-kv-value">{formatCount(summary.productSaleCount)}</span>
+            </div>
+            <div className="fm-kv">
+              <span className="fm-kv-label">Serviços</span>
+              <span className="fm-kv-value">{formatCount(summary.serviceCount)}</span>
+            </div>
+          </div>
         </CollapsibleSection>
       </section>
 
