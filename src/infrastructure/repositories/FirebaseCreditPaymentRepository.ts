@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -10,6 +11,7 @@ import {
   runTransaction,
   where,
   writeBatch,
+  type FieldValue,
   type Firestore,
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
@@ -51,7 +53,6 @@ import {
   creditPaymentFromFirestore,
   creditPaymentToFirestore,
   transactionFromFirestore,
-  transactionToFirestore,
   type LockWriteMeta,
 } from "./moneyMapping";
 import { assertOwned, requireUid, type UidProvider } from "./owner";
@@ -91,6 +92,52 @@ function saleAfterPayment(
     placeAssignedAt: methodDefinesPlace ? undefined : sale.placeAssignedAt,
     creditPaymentIds: [...sale.creditPaymentIds, paymentId],
   });
+}
+
+/**
+ * Campos da baixa de uma venda fiado, para atualização parcial.
+ *
+ * A baixa NUNCA reescreve o documento inteiro: venda antiga migrada
+ * guarda base/acréscimo/itens no formato da época, e a entidade deriva
+ * esses valores ao reler. Reescrever com os derivados muda campos de
+ * dinheiro de um dia já fechado e as regras negam o recebimento
+ * (permission-denied). Só os campos do recebimento andam; o resto do
+ * documento fica exatamente como estava gravado.
+ */
+function salePaymentUpdateFields(
+  updated: Transaction,
+  meta: LockWriteMeta,
+  clearPlace: boolean
+): Record<string, string | number | boolean | string[] | FieldValue> {
+  const dto = updated.toDTO();
+  const fields: Record<
+    string,
+    string | number | boolean | string[] | FieldValue
+  > = {
+    paidAmountCents: dto.paidAmountCents,
+    isPaid: dto.isPaid ?? false,
+    paidAt: dto.paidAt ?? deleteField(),
+    lastPaymentAt: dto.lastPaymentAt ?? deleteField(),
+    paymentMethod: dto.paymentMethod,
+    creditPaymentIds: dto.creditPaymentIds,
+    updatedAt: new Date().toISOString(),
+  };
+  if (clearPlace) {
+    // Forma conhecida define o lugar: a classificação manual antiga
+    // (feita sobre o recebido legado) sai de cena.
+    fields.moneyPlace = deleteField();
+    fields.placeAssignedAt = deleteField();
+  }
+  if (meta.correctionId !== undefined) {
+    fields.cashClosingCorrectionId = meta.correctionId;
+  }
+  if (meta.cashMovementDate !== undefined) {
+    fields.cashMovementDate = meta.cashMovementDate;
+  }
+  if (meta.cashMovementPaymentId !== undefined) {
+    fields.cashMovementPaymentId = meta.cashMovementPaymentId;
+  }
+  return fields;
 }
 
 function matchesCustomer(
@@ -350,9 +397,15 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
           input.dateCivil,
           input.paymentMethod as PaymentMethod
         );
-        firestoreTx.set(
+        firestoreTx.update(
           doc(db, this.transactionsCollection, step.transaction.id!),
-          transactionToFirestore(updated, uid, saleMeta)
+          salePaymentUpdateFields(
+            updated,
+            saleMeta,
+            input.paymentMethod === "pix" ||
+              input.paymentMethod === "dinheiro" ||
+              input.paymentMethod === "cartao"
+          )
         );
       }
       if (plan) writeCorrectionPlan(firestoreTx, plan);
@@ -544,9 +597,9 @@ export class CreditPaymentRepository implements ICreditPaymentRepository {
               : (latestMethod ?? sale.paymentMethod),
           creditPaymentIds: sale.creditPaymentIds.filter((id) => id !== paymentId),
         });
-        firestoreTx.set(
+        firestoreTx.update(
           doc(db, this.transactionsCollection, sale.id!),
-          transactionToFirestore(updated, uid, saleMeta)
+          salePaymentUpdateFields(updated, saleMeta, false)
         );
       });
 

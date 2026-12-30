@@ -1035,6 +1035,152 @@ describe("firestore.rules — fechamento de caixa e trava do dia", () => {
     );
   });
 
+  it("receber fiado antigo (documento legado) em dia fechado: baixa parcial passa, reescrita normalizada não", async () => {
+    const db = testEnv.authenticatedContext("dono-1").firestore();
+    // Venda antiga migrada: valor já com acréscimo, mas base igual ao
+    // valor, acréscimo zerado/desligado e item com campo legado. A
+    // entidade do app deriva base/acréscimo dos itens ao reler; se a
+    // baixa reescrever o documento inteiro com os valores derivados,
+    // a regra de alocação enxerga mudança nos campos de dinheiro de
+    // um dia fechado e nega o recebimento (permission-denied real).
+    const legacySale = {
+      userId: "dono-1",
+      type: "credit_sale",
+      valueCents: 715,
+      baseValueCents: 715,
+      discountCents: 0,
+      markupCents: 0,
+      markupApplied: false,
+      items: [
+        {
+          productId: "p1",
+          name: "Lápis",
+          quantity: 1,
+          unitPriceCents: 650,
+          unitPrice: 6.5,
+          unitCostCents: 300,
+          unitCostEstimated: true,
+        },
+      ],
+      date: "2026-12-10",
+      dueDate: "2026-12-31",
+      paymentMethod: "fiado",
+      isPaid: false,
+      paidAmountCents: 0,
+      creditPaymentIds: [],
+      description: "",
+      customerName: "Cliente Antigo",
+      customerId: "cli-1",
+      moneyPlace: "conta",
+      placeAssignedAt: "2026-12-10T12:00:00.000Z",
+      createdAt: "2026-12-10T12:00:00.000Z",
+      updatedAt: "2026-12-10T12:00:00.000Z",
+    };
+    await assertSucceeds(setDoc(doc(db, "transactions", "fiado-legado"), legacySale));
+    await closeDay10(db);
+
+    const payment = {
+      userId: "dono-1",
+      customerName: "Cliente Antigo",
+      customerId: "cli-1",
+      amountCents: 715,
+      date: "2026-12-12",
+      paymentMethod: "pix",
+      allocations: [
+        {
+          transactionId: "fiado-legado",
+          amountCents: 715,
+          description: "1× Lápis",
+          remainingAfterCents: 0,
+        },
+      ],
+      allocationTransactionIds: ["fiado-legado"],
+      remainingAfterCents: 0,
+      status: "active",
+      createdAt: "2026-12-12T12:00:00.000Z",
+      updatedAt: "2026-12-12T12:00:00.000Z",
+    };
+
+    // Reescrita do documento inteiro com base/acréscimo derivados:
+    // é o lote que a produção negava.
+    const rewriteBatch = writeBatch(db);
+    rewriteBatch.set(doc(db, "creditPayments", "pay-legado"), payment);
+    rewriteBatch.set(doc(db, "transactions", "fiado-legado"), {
+      userId: "dono-1",
+      type: "credit_sale",
+      valueCents: 715,
+      baseValueCents: 650,
+      discountCents: 0,
+      items: [
+        {
+          productId: "p1",
+          name: "Lápis",
+          quantity: 1,
+          unitPriceCents: 650,
+          unitCostCents: 300,
+          unitCostEstimated: true,
+        },
+      ],
+      date: "2026-12-10",
+      updatedAt: "2026-12-12T12:00:00.000Z",
+      paymentMethod: "pix",
+      isPaid: true,
+      paidAmountCents: 715,
+      creditPaymentIds: ["pay-legado"],
+      markupApplied: true,
+      markupCents: 65,
+      description: "",
+      customerName: "Cliente Antigo",
+      customerId: "cli-1",
+      paidAt: "2026-12-12",
+      dueDate: "2026-12-31",
+      lastPaymentAt: "2026-12-12",
+      markupPercentage: 10,
+      cashMovementDate: "2026-12-12",
+      cashMovementPaymentId: "pay-legado",
+    });
+    await assertFails(rewriteBatch.commit());
+
+    // Baixa parcial: só os campos do recebimento andam; o documento
+    // legado fica intacto nos campos de dinheiro.
+    const batch = writeBatch(db);
+    batch.set(doc(db, "creditPayments", "pay-legado"), payment);
+    batch.update(doc(db, "transactions", "fiado-legado"), {
+      paidAmountCents: 715,
+      isPaid: true,
+      paidAt: "2026-12-12",
+      lastPaymentAt: "2026-12-12",
+      paymentMethod: "pix",
+      creditPaymentIds: ["pay-legado"],
+      moneyPlace: deleteField(),
+      placeAssignedAt: deleteField(),
+      cashMovementDate: "2026-12-12",
+      cashMovementPaymentId: "pay-legado",
+      updatedAt: "2026-12-12T12:00:00.000Z",
+    });
+    await assertSucceeds(batch.commit());
+
+    // Desfazer também é baixa parcial e restaura o saldo.
+    const undoBatch = writeBatch(db);
+    undoBatch.update(doc(db, "creditPayments", "pay-legado"), {
+      status: "reversed",
+      reversedAt: "2026-12-12T13:00:00.000Z",
+      updatedAt: "2026-12-12T13:00:00.000Z",
+    });
+    undoBatch.update(doc(db, "transactions", "fiado-legado"), {
+      paidAmountCents: 0,
+      isPaid: false,
+      paidAt: deleteField(),
+      lastPaymentAt: deleteField(),
+      paymentMethod: "fiado",
+      creditPaymentIds: [],
+      cashMovementDate: "2026-12-12",
+      cashMovementPaymentId: "pay-legado",
+      updatedAt: "2026-12-12T13:00:00.000Z",
+    });
+    await assertSucceeds(undoBatch.commit());
+  });
+
   it("trava não anda para trás, não avança sem fechamento e só sai no reset", async () => {
     const db = testEnv.authenticatedContext("dono-1").firestore();
     await closeDay10(db);

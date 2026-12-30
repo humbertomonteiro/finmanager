@@ -9,6 +9,16 @@ const fake = vi.hoisted(() => {
   const store = new Map<string, Record<string, unknown>>();
   let autoId = 0;
 
+  const DELETE_FIELD = Symbol("deleteField");
+  const applyUpdate = (path: string, data: Record<string, unknown>) => {
+    const next = { ...(store.get(path) ?? {}) };
+    for (const [key, value] of Object.entries(data)) {
+      if (value === DELETE_FIELD) delete next[key];
+      else next[key] = value;
+    }
+    store.set(path, next);
+  };
+
   const snapshot = (path: string, id: string) => {
     const data = store.get(path);
     return {
@@ -53,6 +63,7 @@ const fake = vi.hoisted(() => {
       onData({ docs: [] });
       return () => {};
     },
+    deleteField: () => DELETE_FIELD,
     setDoc: async (ref: { path: string }, data: Record<string, unknown>) => {
       store.set(ref.path, data);
     },
@@ -72,6 +83,9 @@ const fake = vi.hoisted(() => {
         get: async (ref: { id: string; path: string }) => snapshot(ref.path, ref.id),
         set: (ref: { path: string }, data: Record<string, unknown>) => {
           staged.push(() => store.set(ref.path, data));
+        },
+        update: (ref: { path: string }, data: Record<string, unknown>) => {
+          staged.push(() => applyUpdate(ref.path, data));
         },
         delete: (ref: { path: string }) => {
           staged.push(() => store.delete(ref.path));
