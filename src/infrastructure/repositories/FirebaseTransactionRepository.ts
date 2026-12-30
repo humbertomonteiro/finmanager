@@ -1,4 +1,5 @@
 import {
+  deleteField,
   doc,
   getDoc,
   collection,
@@ -468,16 +469,28 @@ export class TransactionRepository implements ITransactionRepository {
           paymentRef,
           creditPaymentToFirestore(payment, uid, correctionMeta(plan))
         );
-        firestoreTx.set(
-          docRef,
-          transactionToFirestore(
-            updated,
-            uid,
-            plan
-              ? { correctionId: plan.correctionId }
-              : { cashMovementDate: today, cashMovementPaymentId: paymentRef.id }
-          )
-        );
+        // Baixa parcial: só os campos do recebimento andam. Reescrever
+        // o documento inteiro normalizaria base/acréscimo/itens de
+        // venda antiga migrada e as regras negariam a baixa em dia
+        // fechado (permission-denied).
+        const updatedDto = updated.toDTO();
+        firestoreTx.update(docRef, {
+          paidAmountCents: updatedDto.paidAmountCents,
+          isPaid: updatedDto.isPaid ?? true,
+          paidAt: updatedDto.paidAt ?? today,
+          lastPaymentAt: updatedDto.lastPaymentAt ?? today,
+          paymentMethod: updatedDto.paymentMethod,
+          creditPaymentIds: updatedDto.creditPaymentIds,
+          moneyPlace: deleteField(),
+          placeAssignedAt: deleteField(),
+          updatedAt: new Date().toISOString(),
+          ...(plan
+            ? { cashClosingCorrectionId: plan.correctionId }
+            : {
+                cashMovementDate: today,
+                cashMovementPaymentId: paymentRef.id,
+              }),
+        });
         if (plan) writeCorrectionPlan(firestoreTx, plan);
       });
     } catch (error) {

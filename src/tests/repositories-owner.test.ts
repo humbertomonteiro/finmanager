@@ -66,6 +66,7 @@ const firestore = vi.hoisted(() => {
       });
       return () => {};
     },
+    deleteField: () => Symbol("deleteField"),
     setDoc: async (...args: unknown[]) => {
       calls.setDoc.push(args);
     },
@@ -96,6 +97,10 @@ const firestore = vi.hoisted(() => {
           calls.setDoc.push([ref, data]);
           docsById.set(ref.id, data);
         },
+        update: (ref: { id: string }, data: Record<string, unknown>) => {
+          calls.updateDoc.push([ref, data]);
+          docsById.set(ref.id, { ...(docsById.get(ref.id) ?? {}), ...data });
+        },
       };
       return fn(tx);
     },
@@ -103,6 +108,10 @@ const firestore = vi.hoisted(() => {
       set: (ref: { id: string }, data: Record<string, unknown>) => {
         calls.setDoc.push([ref, data]);
         docsById.set(ref.id, data);
+      },
+      update: (ref: { id: string }, data: Record<string, unknown>) => {
+        calls.updateDoc.push([ref, data]);
+        docsById.set(ref.id, { ...(docsById.get(ref.id) ?? {}), ...data });
       },
       delete: (ref: { id: string }) => {
         calls.deleteDoc.push([ref]);
