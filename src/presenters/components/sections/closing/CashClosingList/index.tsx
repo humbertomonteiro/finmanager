@@ -583,7 +583,7 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
   return (
     <div className={styles.container}>
       <p className={styles.pageSub}>
-        Confira o dia, conte o dinheiro da gaveta e trave o dia.
+        Passo 1: confira o esperado. Passo 2: conte a gaveta. Passo 3: confirme e trave o dia.
       </p>
 
       {feedback && (
@@ -707,7 +707,8 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
             </p>
           ) : (
             <>
-              {/* 1º: o esperado */}
+              {/* Passo 1: conferir */}
+              <h3 className="fm-section-title">1 · Confira o esperado</h3>
               <DaySummaryView
                 totals={closeSummary}
                 places={accountMovements}
@@ -717,7 +718,7 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
               {/* 2º: a contagem */}
               <div>
                 <label className="fm-field-label" htmlFor="close-counted">
-                  Dinheiro contado na gaveta (R$)
+                  2 · Conte o dinheiro da gaveta (R$)
                 </label>
                 <input
                   id="close-counted"
@@ -730,7 +731,7 @@ export const CashClosingList: React.FC<CashClosingListProps> = ({
 
               <div>
                 <label className="fm-field-label" htmlFor="close-account">
-                  Conferido no extrato da conta (R$, opcional)
+                  Confira também a conta (R$, opcional)
                 </label>
                 <input
                   id="close-account"

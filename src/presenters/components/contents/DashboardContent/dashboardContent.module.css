@@ -381,3 +381,16 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Ações frequentes + lugares (redesign intuitivo) */
+.quickActions{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s-3)}
+.quickPrimary,.quickAction{min-height:52px;border-radius:var(--r-xl);font-size:15px;font-weight:700;border:1px solid var(--border-2);background:var(--surface-1);color:var(--text-1);cursor:pointer;padding:0 var(--s-2)}
+.quickPrimary{background:var(--accent);border-color:var(--accent);color:#fff}
+.quickAction:hover,.quickPrimary:hover{filter:brightness(1.05)}
+@media(max-width:640px){.quickActions{grid-template-columns:1fr 1fr}}
+.placeGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s-3);margin-bottom:var(--s-3)}
+@media(max-width:640px){.placeGrid{grid-template-columns:1fr}}
+.placeCard{background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-xl);padding:var(--s-4);display:flex;flex-direction:column;gap:2px}
+.placeLabel{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
+.placeValue{font-size:24px;font-variant-numeric:tabular-nums;color:var(--text-1)}
+.placeSub{font-size:13px;color:var(--text-2)}

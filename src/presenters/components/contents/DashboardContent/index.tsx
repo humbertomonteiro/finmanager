@@ -576,31 +576,31 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
       <section className={styles.hero} aria-label="Saldo em caixa">
         <div className={styles.heroTop}>
           <div className={styles.heroMain}>
-            <div className={styles.heroLabel}>Saldo em caixa</div>
+            <div className={styles.heroLabel}>Quanto você tem</div>
             <div
               className={`${styles.heroValue} ${caixa.saldo < 0 ? styles.heroNegative : ""}`}
             >
               {formatCurrency(caixa.saldo)}
             </div>
             <div className={styles.heroMeta}>
-              Dinheiro que entrou e saiu · acumulado total
+              Saldo total da loja · gaveta + conta + maquininha
             </div>
           </div>
           <div className={styles.heroSide}>
             <div className="fm-kv">
               <span className="fm-kv-label">
-                <span className={styles.dotGreen} /> Entradas
+                <span className={styles.dotGreen} /> Entrou hoje
               </span>
               <span className={`fm-kv-value ${styles.valueGreen}`}>
-                {formatCurrency(caixa.entradas)}
+                {formatCurrency(cashToday.summary.totalInflowCents)}
               </span>
             </div>
             <div className="fm-kv">
               <span className="fm-kv-label">
-                <span className={styles.dotRed} /> Saídas
+                <span className={styles.dotRed} /> Saiu hoje
               </span>
               <span className={`fm-kv-value ${styles.valueRed}`}>
-                − {formatCurrency(caixa.saidas)}
+                − {formatCurrency(cashToday.summary.totalOutflowCents)}
               </span>
             </div>
             {fiadoSummary.totalReceivableCents > 0 && (
@@ -652,35 +652,96 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
         )}
       </section>
 
+      {/* ── Ações frequentes ── */}
+      <nav className={styles.quickActions} aria-label="Ações frequentes">
+        <button type="button" className={styles.quickPrimary} onClick={() => handleActiveView("new-transaction")}>Vender</button>
+        <button type="button" className={styles.quickAction} onClick={() => handleActiveView("credit-sales")}>Receber fiado</button>
+        <button type="button" className={styles.quickAction} onClick={() => handleActiveView("orders")}>Novo pedido</button>
+        <button type="button" className={styles.quickAction} onClick={() => handleActiveView("new-transaction")}>Despesa</button>
+      </nav>
+
+      {/* ── Precisa de atenção ── */}
+      <CollapsibleSection
+        title="Precisa de atenção"
+        summary={
+          attention.length === 0
+            ? "tudo em dia"
+            : `${formatCount(attention.length)} ${attention.length === 1 ? "item" : "itens"}`
+        }
+        defaultOpen
+      >
+        {attention.length === 0 ? (
+          <div className={`fm-card ${styles.allGood}`}>
+            <span className={styles.allGoodIcon} aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </span>
+            <div>
+              <div className={styles.allGoodTitle}>Tudo em dia</div>
+              <div className="fm-hint">
+                Nenhum fiado vencido, pedido atrasado ou produto acabando.
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="fm-list">
+            {attention.map((item) => (
+              <div key={item.key} className="fm-list-item">
+                <button
+                  type="button"
+                  className="fm-row"
+                  onClick={() => handleActiveView(item.view)}
+                >
+                  <span className="fm-row-main">
+                    <span className="fm-row-title">{item.title}</span>
+                    <span className="fm-row-meta">{item.meta}</span>
+                  </span>
+                  <span className="fm-row-side">
+                    {item.value && <span className="fm-row-value">{item.value}</span>}
+                    <span
+                      className={`fm-pill ${item.tone === "red" ? "fm-pill-red" : item.tone === "amber" ? "fm-pill-amber" : "fm-pill-neutral"}`}
+                    >
+                      {item.tone === "red" ? "Urgente" : "Atenção"}
+                    </span>
+                  </span>
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </CollapsibleSection>
+
       {/* ── Onde está o dinheiro ── */}
       <CollapsibleSection
         title="Onde está o dinheiro"
         summary={formatCurrency(placeBalances.totalCents)}
         defaultOpen
       >
-        <div className="fm-kv">
-          <span className="fm-kv-label">Gaveta (dinheiro vivo)</span>
-          <span className="fm-kv-value">{formatCurrency(placeBalances.gavetaCents)}</span>
-        </div>
-        <div className="fm-kv">
-          <span className="fm-kv-label">Conta (Pix que já caiu)</span>
-          <span className="fm-kv-value">{formatCurrency(placeBalances.contaCents)}</span>
-        </div>
-        <div className="fm-kv">
-          <span className="fm-kv-label">
-            Maquininha (cartão a cair)
-            {nextSettlement
-              ? ` · próxima queda ${formatCivilDate(nextSettlement.expectedDateCivil)}`
-              : ""}
-          </span>
-          <span className="fm-kv-value">{formatCurrency(placeBalances.maquininhaCents)}</span>
-        </div>
-        {placeBalances.naoInformadoCents !== 0 && (
-          <div className="fm-kv">
-            <span className="fm-kv-label">Não informado (forma antiga)</span>
-            <span className="fm-kv-value">{formatCurrency(placeBalances.naoInformadoCents)}</span>
+        <div className={styles.placeGrid}>
+          <div className={styles.placeCard}>
+            <span className={styles.placeLabel}>Gaveta</span>
+            <strong className={styles.placeValue}>{formatCurrency(placeBalances.gavetaCents)}</strong>
+            <span className={styles.placeSub}>dinheiro vivo</span>
           </div>
-        )}
+          <div className={styles.placeCard}>
+            <span className={styles.placeLabel}>Conta</span>
+            <strong className={styles.placeValue}>{formatCurrency(placeBalances.contaCents)}</strong>
+            <span className={styles.placeSub}>Pix que já caiu</span>
+          </div>
+          <div className={styles.placeCard}>
+            <span className={styles.placeLabel}>Maquininha</span>
+            <strong className={styles.placeValue}>{formatCurrency(placeBalances.maquininhaCents)}</strong>
+            <span className={styles.placeSub}>{nextSettlement ? `próxima queda ${formatCivilDate(nextSettlement.expectedDateCivil)}` : "cartão a cair"}</span>
+          </div>
+          {placeBalances.naoInformadoCents !== 0 && (
+            <div className={styles.placeCard}>
+              <span className={styles.placeLabel}>Não informado</span>
+              <strong className={styles.placeValue}>{formatCurrency(placeBalances.naoInformadoCents)}</strong>
+              <span className={styles.placeSub}>forma antiga</span>
+            </div>
+          )}
+        </div>
         {placeBalances.settledFeesCents > 0 && (
           <p className="fm-hint">
             Taxas da maquininha já descontadas nas quedas:{" "}
@@ -1038,58 +1099,6 @@ export const DashboardContent: React.FC<DashboardContentProps> = ({
               {cashToday.closing ? "Ver fechamentos" : "Fechar o dia"}
             </button>
           </div>
-      </CollapsibleSection>
-
-      {/* ── Precisa de atenção ── */}
-      <CollapsibleSection
-        title="Precisa de atenção"
-        summary={
-          attention.length === 0
-            ? "tudo em dia"
-            : `${formatCount(attention.length)} ${attention.length === 1 ? "item" : "itens"}`
-        }
-        defaultOpen
-      >
-        {attention.length === 0 ? (
-          <div className={`fm-card ${styles.allGood}`}>
-            <span className={styles.allGoodIcon} aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
-            </span>
-            <div>
-              <div className={styles.allGoodTitle}>Tudo em dia</div>
-              <div className="fm-hint">
-                Nenhum fiado vencido, pedido atrasado ou produto acabando.
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="fm-list">
-            {attention.map((item) => (
-              <div key={item.key} className="fm-list-item">
-                <button
-                  type="button"
-                  className="fm-row"
-                  onClick={() => handleActiveView(item.view)}
-                >
-                  <span className="fm-row-main">
-                    <span className="fm-row-title">{item.title}</span>
-                    <span className="fm-row-meta">{item.meta}</span>
-                  </span>
-                  <span className="fm-row-side">
-                    {item.value && <span className="fm-row-value">{item.value}</span>}
-                    <span
-                      className={`fm-pill ${item.tone === "red" ? "fm-pill-red" : item.tone === "amber" ? "fm-pill-amber" : "fm-pill-neutral"}`}
-                    >
-                      {item.tone === "red" ? "Urgente" : "Atenção"}
-                    </span>
-                  </span>
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
       </CollapsibleSection>
 
       {/* ── Gráfico 7 dias ── */}

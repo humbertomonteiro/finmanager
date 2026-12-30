@@ -456,7 +456,7 @@ export const OrdersList: React.FC<OrdersListProps> = ({
     <div className={styles.container}>
       {/* Resumo recolhível: o essencial (a receber) fica no cabeçalho */}
       <CollapsibleSection
-        title="Resumo dos pedidos"
+        title="Pedidos em andamento"
         summary={`${formatCurrency(summary.receivableCents)} a receber`}
         defaultOpen
       >
@@ -754,6 +754,18 @@ export const OrdersList: React.FC<OrdersListProps> = ({
                     </span>
                   </span>
                 </button>
+                {primaryAction && (
+                  <div className="fm-actions" style={{ padding: "0 var(--s-4) var(--s-3)" }}>
+                    <button
+                      type="button"
+                      className="fm-btn fm-btn-primary"
+                      disabled={primaryAction.disabled}
+                      onClick={() => { setExpandedId(order.id!); primaryAction.onClick(); }}
+                    >
+                      {primaryAction.label}
+                    </button>
+                  </div>
+                )}
 
                 {expanded && (
                   <div className="fm-detail">

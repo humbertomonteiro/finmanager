@@ -402,7 +402,7 @@ export const CreditSalesList: React.FC = () => {
     <div className={styles.container}>
       {/* Resumo recolhível: o total em aberto fica no cabeçalho */}
       <CollapsibleSection
-        title="Resumo do fiado"
+        title="Quem deve"
         summary={`${formatCurrency(summary.totalReceivableCents)} em aberto`}
         defaultOpen
       >
@@ -668,6 +668,15 @@ export const CreditSalesList: React.FC = () => {
                     <span className={`fm-pill ${pill.className}`}>{pill.label}</span>
                   </span>
                 </button>
+                <div className="fm-actions" style={{ padding: "0 var(--s-4) var(--s-3)" }}>
+                  <button
+                    type="button"
+                    className="fm-btn fm-btn-primary"
+                    onClick={() => { setExpandedKey(group.key); openPaymentPanel(group); }}
+                  >
+                    Receber de {group.customerName.split(" ")[0]}
+                  </button>
+                </div>
 
                 {expanded && (
                   <div className="fm-detail">

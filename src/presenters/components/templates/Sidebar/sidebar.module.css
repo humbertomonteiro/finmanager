@@ -1,8 +1,9 @@
 .sidebar {
   width: var(--sidebar-w);
   min-width: var(--sidebar-w);
-  background: var(--surface-1);
-  border-right: 1px solid var(--border);
+  background: #101828;
+  border-right: 1px solid #101828;
+  color: #f8fafc;
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -16,7 +17,7 @@
   align-items: center;
   gap: var(--s-3);
   padding: var(--s-4);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid rgba(255,255,255,.10);
   min-height: var(--topbar-h);
 }
 
@@ -39,13 +40,13 @@
 .logoText {
   font-size: 16px;
   font-weight: 700;
-  color: var(--text-1);
+  color: #f8fafc;
   line-height: 1.2;
 }
 
 .logoSub {
   font-size: 12px;
-  color: var(--text-3);
+  color: #98a2b3;
   line-height: 1.3;
 }
 
@@ -53,15 +54,15 @@
   min-width: 44px;
   min-height: 44px;
   border-radius: var(--r-md);
-  color: var(--text-2);
+  color: #d0d5dd;
   font-size: 20px;
   display: none;
   align-items: center;
   justify-content: center;
 }
 .closeBtn:hover {
-  background: var(--surface-2);
-  color: var(--text-1);
+  background: rgba(255,255,255,.08);
+  color: #f8fafc;
 }
 
 .nav {
@@ -84,7 +85,7 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--text-3);
+  color: #98a2b3;
   padding: var(--s-2) var(--s-3) var(--s-1);
 }
 
@@ -96,20 +97,20 @@
   min-height: 48px;
   padding: 8px var(--s-2) 8px calc(var(--s-3) + 4px);
   border-radius: var(--r-md);
-  color: var(--text-2);
+  color: #d0d5dd;
   font-size: 15px;
   font-weight: 500;
   text-align: left;
   width: 100%;
 }
 .navBtn:hover {
-  background: var(--surface-2);
-  color: var(--text-1);
+  background: rgba(255,255,255,.08);
+  color: #f8fafc;
 }
 
 .navBtn.active {
-  background: var(--accent-subtle);
-  color: var(--accent);
+  background: #134e4a;
+  color: #5eead4;
   font-weight: 700;
 }
 .navBtn.active::before {
@@ -120,7 +121,7 @@
   bottom: 8px;
   width: 4px;
   border-radius: var(--r-full);
-  background: var(--accent);
+  background: #2dd4bf;
 }
 
 .navIcon {
@@ -157,7 +158,7 @@
 
 .footer {
   padding: var(--s-3) var(--s-4);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid rgba(255,255,255,.10);
 }
 
 .userRow {
@@ -170,9 +171,9 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: var(--accent-subtle);
-  border: 1px solid var(--accent-border);
-  color: var(--accent);
+  background: #134e4a;
+  border: 1px solid #115e59;
+  color: #5eead4;
   font-size: 13px;
   font-weight: 700;
   display: flex;
@@ -189,7 +190,7 @@
 .userName {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-1);
+  color: #f8fafc;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -197,14 +198,14 @@
 
 .userRole {
   font-size: 12px;
-  color: var(--text-3);
+  color: #98a2b3;
 }
 
 .logoutBtn {
   min-height: 44px;
   padding: 0 var(--s-3);
   border-radius: var(--r-md);
-  color: var(--text-2);
+  color: #d0d5dd;
   font-size: 14px;
   font-weight: 600;
   display: inline-flex;
@@ -213,8 +214,8 @@
   flex-shrink: 0;
 }
 .logoutBtn:hover {
-  background: var(--surface-2);
-  color: var(--text-1);
+  background: rgba(255,255,255,.08);
+  color: #f8fafc;
 }
 
 /* No celular a navegação é a barra inferior; a sidebar some. */
