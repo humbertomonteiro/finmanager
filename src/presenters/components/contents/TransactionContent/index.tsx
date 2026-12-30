@@ -26,14 +26,11 @@ import {
   buildTimeline,
   filterTimeline,
   timelineTotals,
-  TIMELINE_FILTERS,
   type TimelineEntry,
-  type TimelineFilter,
 } from "../../../../domain/services/timeline";
 import { formatCurrency } from "../../../../utils/formatCurrency";
 import { formatCount } from "../../../../utils/formatNumber";
 import TransactionCard from "../../sections/transaction/TransactionCard";
-import Metrics from "../../sections/transaction/Metrics";
 import { EmptyState } from "../../shared/EmptyState";
 import { OrganizePlacesBanner } from "../../sections/places/OrganizePlacesBanner";
 import styles from "./transactionContent.module.css";
@@ -86,7 +83,7 @@ export default function TransactionContent({
     useState<CorrectionModalRequest | null>(null);
 
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<TimelineFilter>("tudo");
+  const [filter, setFilter] = useState<"tudo" | "entrou" | "saiu" | "fiado">("tudo");
   // Mesmo período inicial do Início ("Este mês"): os totais batem
   // entre as telas sem ela precisar alinhar nada.
   const [periodFilter, setPeriodFilter] = useState("month");
@@ -110,7 +107,10 @@ export default function TransactionContent({
   );
 
   const displayed = useMemo(() => {
-    let list = filterTimeline(timeline, filter, period, placeFilter);
+    let list = filterTimeline(timeline, "tudo", period, placeFilter);
+    if (filter === "entrou") list = list.filter((e) => e.cashCents > 0);
+    if (filter === "saiu") list = list.filter((e) => e.cashCents < 0);
+    if (filter === "fiado") list = list.filter((e) => e.kind === "fiado" || e.kind === "fiado_recebido");
     if (search.trim()) {
       const q = normalizeNameKey(search);
       list = list.filter((e) => normalizeNameKey(e.searchText).includes(q));
@@ -209,11 +209,6 @@ export default function TransactionContent({
 
   return (
     <div className={styles.container}>
-      <Metrics
-        transactions={transactions}
-        period={period}
-        onCreditClick={() => handleActiveView("credit-sales")}
-      />
 
       <OrganizePlacesBanner
         entries={{ transactions, creditPayments, orderPayments, moneyTransfers }}
@@ -255,17 +250,19 @@ export default function TransactionContent({
           )}
         </div>
 
-        <div className="fm-chips" role="group" aria-label="Filtrar por tipo">
-          {TIMELINE_FILTERS.map((chip) => (
+        <div className="fm-chips" role="group" aria-label="Filtrar extrato">
+          {([
+            { id: "tudo", label: "Tudo" },
+            { id: "entrou", label: "Entrou" },
+            { id: "saiu", label: "Saiu" },
+            { id: "fiado", label: "Fiado" },
+          ] as const).map((chip) => (
             <button
               key={chip.id}
               type="button"
               className={`fm-chip ${filter === chip.id ? "fm-chip-active" : ""}`}
               aria-pressed={filter === chip.id}
-              onClick={() => {
-                setFilter(chip.id);
-                resetVisible();
-              }}
+              onClick={() => { setFilter(chip.id); resetVisible(); }}
             >
               {chip.label}
             </button>
@@ -315,7 +312,7 @@ export default function TransactionContent({
             )}
             {filter !== "tudo" && (
               <button type="button" className="fm-chip fm-chip-removable" onClick={() => setFilter("tudo")}>
-                {TIMELINE_FILTERS.find((c) => c.id === filter)?.label} ×
+                {{ entrou: "Entrou", saiu: "Saiu", fiado: "Fiado", tudo: "Tudo" }[filter]} ×
               </button>
             )}
             {placeFilter !== "todos" && (
@@ -342,13 +339,13 @@ export default function TransactionContent({
           {totals.count === 1 ? "movimento" : "movimentos"}
         </span>
         <span>
-          Recebido <strong>{formatCurrency(totals.receivedCents)}</strong>
+          Entrou <strong>{formatCurrency(totals.receivedCents)}</strong>
         </span>
         <span>
-          Saídas <strong>− {formatCurrency(totals.outflowCents)}</strong>
+          Saiu <strong>− {formatCurrency(totals.outflowCents)}</strong>
         </span>
         <span>
-          Saldo do filtro <strong>{formatCurrency(totals.balanceCents)}</strong>
+          Saldo <strong>{formatCurrency(totals.balanceCents)}</strong>
         </span>
       </div>
 

@@ -71,10 +71,6 @@ export default function ProductContent({
 
   // Resumo (sempre sobre o catálogo inteiro)
   const totalStockUnits = products.reduce((s, p) => s + (p.stock ?? 0), 0);
-  const stockValue = products.reduce(
-    (s, p) => s + p.costPriceCents * (p.stock ?? 0),
-    0
-  );
   const lowStock = products.filter((p) => (p.stock ?? 0) <= 5).length;
   const outOfStock = products.filter((p) => (p.stock ?? 0) === 0).length;
   const displayedValue = displayed.reduce(
@@ -90,44 +86,20 @@ export default function ProductContent({
 
   return (
     <div className={styles.container}>
-      {/* Faixa de resumo */}
-      {products.length > 0 && (
-        <div className={styles.summaryGrid}>
-          <div className={styles.stat}>
-            <span className={styles.statVal}>{formatCount(products.length)}</span>
-            <span className={styles.statLbl}>Total de produtos</span>
-            <span className={styles.statSub}>{formatCount(totalStockUnits)} un. em estoque</span>
-          </div>
-          <div className={styles.stat}>
-            <span className={styles.statVal}>{formatCurrency(stockValue)}</span>
-            <span className={styles.statLbl}>Valor em estoque</span>
-            <span className={styles.statSub}>pelo preço de custo</span>
-          </div>
-          <button
-            type="button"
-            className={`${styles.stat} ${styles.statBtn}`}
-            onClick={() => setStockFilter(stockFilter === "low" ? "" : "low")}
-            aria-pressed={stockFilter === "low"}
-          >
-            <span className={`${styles.statVal} ${lowStock > 0 ? styles.amber : ""}`}>
-              {formatCount(lowStock)}
-            </span>
-            <span className={styles.statLbl}>Acabando (0–5 un.)</span>
-            <span className={styles.statSub}>toque para filtrar</span>
-          </button>
-          <button
-            type="button"
-            className={`${styles.stat} ${styles.statBtn}`}
-            onClick={() => setStockFilter(stockFilter === "out" ? "" : "out")}
-            aria-pressed={stockFilter === "out"}
-          >
-            <span className={`${styles.statVal} ${outOfStock > 0 ? styles.red : ""}`}>
-              {formatCount(outOfStock)}
-            </span>
-            <span className={styles.statLbl}>Sem estoque</span>
-            <span className={styles.statSub}>toque para filtrar</span>
-          </button>
-        </div>
+      {(lowStock > 0 || outOfStock > 0) && (
+        <button
+          type="button"
+          className="fm-feedback fm-feedback-warn"
+          style={{ textAlign: "left", cursor: "pointer", width: "100%" }}
+          onClick={() => setStockFilter(stockFilter === "low" ? "" : "low")}
+          aria-pressed={stockFilter === "low"}
+        >
+          <strong>Atenção ao estoque:</strong>{" "}
+          {outOfStock > 0 ? `${formatCount(outOfStock)} sem estoque` : ""}
+          {outOfStock > 0 && lowStock > outOfStock ? " · " : ""}
+          {lowStock > outOfStock ? `${formatCount(lowStock - outOfStock)} acabando (1–5 un.)` : ""}
+          {" — toque para ver só esses."}
+        </button>
       )}
 
       {/* Busca e filtros */}
@@ -202,7 +174,7 @@ export default function ProductContent({
           {displayed.length === 1 ? "produto" : "produtos"}
         </span>
         <span>
-          Valor em estoque <strong>{formatCurrency(displayedValue)}</strong>
+          {formatCount(totalStockUnits)} un. · valor em estoque <strong>{formatCurrency(displayedValue)}</strong>
         </span>
       </div>
 
